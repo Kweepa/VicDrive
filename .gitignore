@@ -1,0 +1,28 @@
+# Build output: build.bat makes all of it from game.json, the .asm files and tools/.
+# (vicdrive.prg is kept, so that the game can be played without building it.)
+gen/
+
+# The rendered video: video/make.py makes it
+video/*.mp4
+
+# VICE: its exit screenshot, logs, snapshots
+_vice_out.png
+vice-screen-*.png
+*.log
+*.vsf
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors and OS clutter
+.vscode/
+.idea/
+*.swp
+*~
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Claude Code's local settings
+.claude/

@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VicDrive editor</title>
+<style>
+[hidden] { display: none !important; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; background: #202226; color: #dcdee2; font: 13px/1.4 "Segoe UI", system-ui, sans-serif; user-select: none; }
+  #side { width: 250px; flex: none; height: 100%; overflow-y: auto; padding: 12px; background: #2a2d32; border-right: 1px solid #15161a; }
+  main { flex: 1; min-width: 0; height: 100%; overflow: auto; padding: 16px; }
+  body[data-tab=track] main:not(#track), body[data-tab=gfx] main:not(#gfx), body[data-tab=sound] main:not(#sound), body[data-tab=play] main:not(#play) { display: none; }
+  body:not([data-tab=track]) .t-track, body:not([data-tab=gfx]) .t-gfx { display: none; }
+  section { margin-bottom: 16px; }
+  h2 { font-size: 12px; font-weight: 600; color: #a3a8b2; margin: 0 0 6px; }
+  button, select, input { font: inherit; color: inherit; background: #393d44; border: 1px solid #4a4f58; border-radius: 4px; padding: 3px 8px; }
+  button, select { cursor: pointer; }
+  button:hover { background: #454a53; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #8fb7ff; outline-offset: 1px; }
+  button.on { background: #35527f; border-color: #8fb7ff; }
+  button:disabled { opacity: .45; cursor: default; }
+  input[type=number] { width: 62px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .list { display: grid; gap: 4px; }
+  .list button { text-align: left; }
+  .cap { color: #a3a8b2; margin: 4px 0; max-width: 70ch; }
+  .sw { width: 22px; height: 20px; padding: 0; border: 2px solid #15161a; }
+  .sw.on { outline: 2px solid #fff; }
+  canvas { display: block; image-rendering: pixelated; }
+  .cols { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  td, th { padding: 2px 5px; text-align: left; font-weight: 400; }
+  th { color: #a3a8b2; font-size: 12px; }
+  tr.sel td { background: #35527f55; }
+  td button { padding: 0 6px; }
+  .lab { display: inline-block; width: 150px; }
+  #msg { min-height: 36px; color: #e5c07b; }
+  #save.dirty { border-color: #e5c07b; }
+  #roll { cursor: crosshair; touch-action: none; }
+  #big { cursor: crosshair; touch-action: none; outline: 1px solid #4a4f58; }
+  .order input { width: 38px; padding: 2px 3px; }
+  .order .now { outline: 2px solid #8fb7ff; }
+</style>
+</head>
+<body data-tab="track">
+<aside id="side">
+  <section class="tabs">
+    <button data-tab="track">Track</button><button data-tab="gfx">Graphics</button>
+    <button data-tab="sound">Sound</button><button data-tab="play">Gameplay</button>
+  </section>
+  <section class="t-track"><h2>Stages</h2><div id="stages" class="list"></div>
+    <div class="row" style="margin-top:6px"><button id="stAdd">Copy stage</button><button id="stDel">Delete</button><button id="stUp">Up</button><button id="stDown">Down</button></div>
+    <p class="cap" id="budget"></p></section>
+  <section class="t-gfx"><h2>Pictures</h2><div id="pics" class="list"></div></section>
+  <section><h2>File</h2>
+    <div class="row"><button id="save" title="Ctrl+S">Save</button><button id="reload">Reload</button><button id="folder">Folder…</button></div>
+    <div class="row"><button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y">Redo</button></div>
+    <p class="cap" id="where"></p><p id="msg" aria-live="polite"></p>
+    <p class="cap">After saving, <b>run.bat</b> builds the game and starts it in VICE.</p></section>
+</aside>
+
+<main id="track">
+  <div class="cols">
+    <div>
+      <canvas id="view" width="160" height="120" style="width:533px;height:240px"></canvas>
+      <div class="row" style="margin-top:8px"><button id="drive">Drive</button><label>Speed <input type="range" id="speed" min="0" max="200" value="140"></label><span id="at" class="cap"></span></div>
+      <h2 style="margin-top:12px">Height, and the plan from above. Click either to go there.</h2>
+      <canvas id="prof" width="533" height="70"></canvas>
+      <canvas id="plan" width="533" height="260" style="margin-top:6px"></canvas>
+    </div>
+    <div>
+      <div class="row"><label>Name <input id="stName" maxlength="24"></label></div>
+      <div class="row"><label><span id="stTimeL"></span> <input type="number" id="stTime" min="0" max="99"></label><label>Traffic speed <input type="number" id="stTraffic" min="0" max="200" step="2"></label></div>
+      <div id="stCols"></div>
+      <table><thead><tr><th>#</th><th title="In stripes: 4 to 60, in fours">Length</th><th title="-7 left to 7 right">Curve</th><th title="How the slope changes: + dips then climbs, - crests">Hill</th><th></th></tr></thead><tbody id="segs"></tbody></table>
+      <p class="cap">Curve: −7 (hard left) to 7 (hard right). Hill bends the road up (+) or down (−) while it lasts: +4 then −4 is a climb that levels off. Leave a hill balanced by the end of the stage if you want it level.</p>
+    </div>
+  </div>
+</main>
+
+<main id="gfx">
+  <div class="row" id="pens"></div>
+  <canvas id="big"></canvas>
+  <div class="row" style="margin-top:10px"><button id="gFlip">Flip</button><button id="gL">←</button><button id="gR">→</button><button id="gU">↑</button><button id="gD">↓</button><button id="gClear">Clear</button><button id="gShrink">Make the smaller sizes from this one</button></div>
+  <p class="cap" id="gCap"></p>
+  <h2 style="margin-top:14px">At screen scale</h2><div class="row" id="turns"><button data-t="-1">Turning left</button><button data-t="0">Straight on</button><button data-t="1">Turning right</button></div><canvas id="small"></canvas><div id="leanSet"></div>
+</main>
+
+<main id="sound">
+  <div class="cols">
+    <div><h2>Engine and tyres</h2><div id="eng"></div>
+      <div class="row"><button id="rev">Hear it accelerate</button></div>
+      <h2 style="margin-top:14px">Effects</h2><table><thead><tr><th></th><th>Voice</th><th>Pitch</th><th>Step</th><th title="25 a second">Frames</th><th></th></tr></thead><tbody id="fx"></tbody></table>
+      <p class="cap">Pitch is the VIC's own number: 128 lowest, 254 highest, under 128 silent. Step is added every frame.</p></div>
+    <div><h2>Tune</h2>
+      <div class="row"><button id="mPlay">Play</button><label>Frames a step <input type="number" id="tempo" min="1" max="20"></label><label><input type="checkbox" id="inGame"> Keep playing in the race (alto and soprano)</label></div>
+      <div class="order" id="order"></div>
+      <div class="row" style="margin-top:6px"><button id="barAdd">Add bar</button><button id="barDel">Remove last bar</button></div>
+      <h2 style="margin-top:12px">Pattern <select id="pat"></select> <button id="patAdd">Copy to a new one</button></h2>
+      <canvas id="roll" width="560" height="272"></canvas>
+      <p class="cap">Click to place a note, click it again to clear. The bottom row stops the voice; an empty step lets the last note carry on. Each voice up sounds an octave higher; noise uses the same numbers.</p>
+      <h2>Pitches, low to high</h2><div class="row" id="scale"></div></div>
+  </div>
+</main>
+
+<main id="play"><h2>Gameplay</h2><div id="game"></div></main>
+<input type="file" id="jsonFile" accept=".json" hidden>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id), DOC = "game.json", KEY = "vicdrive";
+const PAL = ["#000000","#ffffff","#b61f21","#4df0ff","#b43fff","#44e237","#1a34ff","#dcd71b","#ca5400","#e9b072","#e79293","#9af7fd","#e09fff","#8fe493","#8290ff","#e5de85"];
+const COLNAMES = ["Black","White","Red","Cyan","Purple","Green","Blue","Yellow","Orange","Light orange","Pink","Light cyan","Light purple","Light green","Light blue","Light yellow"];
+const CARS = [[12,12],[10,10],[8,8],[7,7],[5,5],[4,4],[2,2]], SIGNS = [[8,12],[6,9],[4,6],[3,4],[1,2]];
+const CARMAP = [-1,6,5,4,3,2,1,0,0], SIGNMAP = [-1,4,3,2,1,1,0,0,0];
+const MAXSEG = 64, MAXPAT = 12, MAXBAR = 32, MAXSTAGE = 4;
+const VOICES = ["Bass", "Alto", "Soprano", "Noise"];
+let S = null, tab = "track", stage = 0, seg = 0, pos = 0, driving = false, pic = { k: "car", i: 0 }, pen = 2, pat = 0;
+let undoS = [], redoS = [], dirty = false, dir = null;
+
+// ---------- file ----------
+function check(d) {
+  const bad = m => { throw new Error("That isn't a VicDrive game.json: " + m); };
+  if (!d || typeof d !== "object") bad("no data");
+  for (const k of ["gameplay", "car", "sign", "skyline", "stages", "sound", "music"]) if (!(k in d)) bad("no " + k);
+  if (!d.stages.length || d.stages.some(s => !s.segs.length)) bad("a stage has no road");
+  return d;
+}
+const text = () => {        // a line for each row of pixels, piece of road and pattern: easy to read and to diff
+  const j = JSON.stringify, blk = (a, f, p) => "[\n" + a.map(x => p + f(x)).join(",\n") + "\n" + p.slice(1) + "]";
+  const o = [["version", "1"], ["gameplay", j(S.gameplay)],
+    ["car", blk(S.car, r => blk(r, j, "   "), "  ")], ["sign", blk(S.sign, r => blk(r, j, "   "), "  ")],
+    ["skyline", blk(S.skyline, j, "  ")],
+    ["stages", blk(S.stages, s => { const { segs, ...h } = s; return j(h).slice(0, -1) + ',"segs":' + blk(segs, j, "   ") + "}"; }, "  ")],
+    ["sound", j(S.sound)],
+    ["music", (() => { const { patterns, order, ...h } = S.music; return j(h).slice(0, -1) + ',"patterns":' + blk(patterns, j, "  ") + ',"order":' + blk(order, j, "  ") + "}"; })()]];
+  return "{\n" + o.map(([k, v]) => ` "${k}": ${v}`).join(",\n") + "\n}\n";
+};
+const say = m => { $("msg").textContent = m; };
+const hasDirs = !!window.showDirectoryPicker;
+function idb(mode, fn) {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(KEY, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("h");
+    r.onerror = () => rej(r.error);
+    r.onsuccess = () => { const t = r.result.transaction("h", mode), q = fn(t.objectStore("h")); t.oncomplete = () => { r.result.close(); res(q.result); }; t.onerror = () => rej(t.error); };
+  });
+}
+async function allowed(h, ask) {
+  const o = { mode: "readwrite" };
+  return await h.queryPermission(o) === "granted" || (ask && await h.requestPermission(o) === "granted");
+}
+function mark(v) {
+  dirty = v;
+  try { if (S) v ? localStorage.setItem(KEY, text()) : localStorage.removeItem(KEY); } catch (_) {}
+  $("save").classList.toggle("dirty", v); $("save").textContent = v ? "Save •" : "Save";
+  $("where").textContent = dir ? `${dir.name}/${DOC}${v ? ", unsaved changes" : ""}` : hasDirs ? "No folder open. Folder… opens the one with editor.html and game.json." : "This browser can't open folders: Reload picks a file, Save downloads one.";
+}
+async function readDir(h) {
+  let f;
+  try { f = await (await h.getFileHandle(DOC)).getFile(); } catch (_) { throw new Error(`There's no ${DOC} in ${h.name}. Choose the VicDrive folder.`); }
+  const d = check(JSON.parse(await f.text()));
+  dir = h; await idb("readwrite", s => s.put(h, "dir"));
+  return d;
+}
+function load(d, unsaved) { S = d; undoS = []; redoS = []; stage = seg = pos = pat = 0; mark(!!unsaved); draw(); }
+async function openFolder() {
+  if (!hasDirs) return $("jsonFile").click();
+  try { load(await readDir(await showDirectoryPicker({ id: KEY, mode: "readwrite" }))); say(""); }
+  catch (e) { if (e.name !== "AbortError") say(e.message); }
+}
+async function save() {
+  if (!S) return;
+  try {
+    const t = text();
+    if (!dir) {
+      if (hasDirs) return openToSave();
+      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([t])); a.download = DOC; a.click(); return mark(false);
+    }
+    if (!await allowed(dir, true)) return say("The browser wasn't given permission to write there.");
+    const w = await (await dir.getFileHandle(DOC, { create: true })).createWritable();
+    await w.write(t); await w.close(); mark(text() !== t); say(`Saved ${DOC}.`);
+  } catch (e) { say("Not saved: " + e.message); }
+}
+async function openToSave() {       // changes made with no folder open
+  const keep = S;
+  try { const h = await showDirectoryPicker({ id: KEY, mode: "readwrite" }); await readDir(h); S = keep; await save(); } catch (e) { if (e.name !== "AbortError") say(e.message); }
+}
+async function reload() {
+  if (!dir) return openFolder();
+  if (dirty && !confirm("Lose the changes since the last save?")) return;
+  try { if (await allowed(dir, true)) { load(await readDir(dir)); say("Reloaded."); } } catch (e) { say(e.message); }
+}
+async function start() {
+  let kept = null;
+  try { kept = localStorage.getItem(KEY); } catch (_) {}
+  try { const h = hasDirs && await idb("readonly", s => s.get("dir")); if (h) { dir = h; if (await allowed(h, false)) S = await readDir(h); } } catch (e) { dir = null; say(e.message); }
+  if (kept) { try { const d = check(JSON.parse(kept)); load(d, true); return say("These are unsaved changes from last time. Reload goes back to the file."); } catch (_) {} }
+  if (S) return load(S);
+  try { const r = await fetch(DOC); if (r.ok) return load(check(await r.json())); } catch (_) {}
+  mark(false); say(dir ? `Press Reload to let the browser open ${dir.name} again.` : "Press Folder… and choose the VicDrive folder.");
+}
+
+// ---------- changes ----------
+let held = null;
+function change(fn) {
+  if (!S) return;
+  const b = JSON.stringify(S); fn();
+  if (JSON.stringify(S) === b) return;
+  if (held === null) { undoS.push(b); if (undoS.length > 200) undoS.shift(); redoS = []; }
+  mark(true); draw();
+}
+const hold = () => { if (S) { undoS.push(JSON.stringify(S)); held = true; redoS = []; } };
+const release = () => { if (held) { held = null; if (undoS.at(-1) === JSON.stringify(S)) undoS.pop(); draw(); } };
+function step(a, b) { if (!a.length || held) return; b.push(JSON.stringify(S)); S = JSON.parse(a.pop()); stage = Math.min(stage, S.stages.length - 1); seg = Math.min(seg, S.stages[stage].segs.length - 1); pat = Math.min(pat, S.music.patterns.length - 1); mark(true); draw(); }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function num(el, a, b, st = 1) { const v = Math.round((+el.value || 0) / st) * st; return clamp(v, a, b); }
+
+// ---------- the road, as the game draws it (render in game.asm) ----------
+const mod = (a, b) => (a % b + b) % b;
+function drawRoad(cv, si, p, px = 0) {
+  const st = S.stages[si], segs = st.segs, g = cv.getContext("2d"), W = 80, rows = 40;
+  const put = (x, y, w, h, c) => { g.fillStyle = PAL[c]; g.fillRect(x * 2, 40 + y * 2, w * 2, h * 2); };
+  g.fillStyle = PAL[st.sky]; g.fillRect(0, 0, 160, 40);
+  g.fillStyle = PAL[st.mountain]; g.fillRect(0, 40, 160, 80);
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 160; x++) if (S.skyline[y][x % 80] === "1") g.fillRect(x, 32 + y, 1, 1);
+  let i = 0, base = 0;
+  while (p >= base + segs[i][0]) { base += segs[i][0]; i = (i + 1) % segs.length; if (!i) { base = 0; p = mod(p, len(si)); } }
+  let end = segs[i][0], at = p - base, k = i;
+  let x = 126 - px, dx = px / 32, y = rows, dy = 1, cy = rows - 1;
+  const objs = []; let m = 0;
+  for (let j = 0; j < 8; j++) objs.push({ z: j * 22 + 9 - mod(p, 22), sign: j & 1, lane: j & 1 ? (j & 2 ? 56 : -56) : (j & 4 ? 24 : -20) });
+  const draws = [];
+  for (let n = 32; n >= 4; n--) {
+    const z = at + 32 / n;
+    while (z >= end) { k = (k + 1) % segs.length; end += segs[k][0]; }
+    dx += segs[k][1] * 4 / 256; x += dx; dy += segs[k][2] / 256; y -= dy;
+    const sy = Math.max(1, Math.floor(y)), w = n + (n >> 2), par = n >= 9 && mod(z, 1) >= .5, xf = Math.floor(x) - 88, kw = n > 16 ? 3 : 1;
+    for (const o of objs) if (!o.done && o.z <= 32 / n && o.z > 32 / 33) { o.done = 1; draws.push({ o, n, xf, sy, clip: cy }); }
+    for (; cy >= sy; cy--) {
+      put(0, cy, W, 1, par ? st.grassB : st.grassA);
+      put(xf - w, cy, 2 * w, 1, 0);
+      put(xf - w, cy, kw, 1, par ? 1 : 2); put(xf + w - kw, cy, kw, 1, par ? 1 : 2);
+      if (par) put(xf, cy, n > 16 ? 2 : 1, 1, 1);
+    }
+  }
+  for (const d of draws.reverse()) {
+    const set = d.o.sign ? S.sign : S.car, map = d.o.sign ? SIGNMAP : CARMAP, id = map[d.n >> 2];
+    if (id < 0) continue;
+    const r = set[id], ww = r[0].length, xx = d.xf + Math.round(d.o.lane * d.n / 32) - (ww >> 1);
+    r.forEach((q, yy) => { const row = d.sy - r.length + 1 + yy; if (row <= d.clip) for (let c = 0; c < ww; c++) put(xx + c, row, 1, 1, [0, 0, S.gameplay.carColour, 1][q[c]]); });
+  }
+  S.car[0].forEach((q, yy) => { for (let c = 0; c < 12; c++) put(32 + c, 26 + yy, 1, 1, [0, 0, S.gameplay.playerColour, 1][q[c]]); });
+  g.fillStyle = PAL[0]; g.fillRect(160, 0, 1, 1);
+}
+const len = si => S.stages[si].segs.reduce((a, s) => a + s[0], 0);
+function segAt(p) { let b = 0; const a = S.stages[stage].segs; for (let i = 0; i < a.length; i++) { b += a[i][0]; if (p < b) return i; } return a.length - 1; }
+const segStart = i => S.stages[stage].segs.slice(0, i).reduce((a, s) => a + s[0], 0);
+
+function paths() {          // height, and the way the road goes, every quarter stripe
+  const h = [], xy = []; let sl = 0, y = 0, a = -Math.PI / 2, X = 0, Y = 0;
+  for (const s of S.stages[stage].segs) for (let i = 0; i < s[0] * 4; i++) { sl += s[2]; y += sl; a += s[1] * .0034; X += Math.cos(a); Y += Math.sin(a); h.push(y); xy.push([X, Y]); }
+  return { h, xy };
+}
+let planPts = [];
+function drawMaps() {
+  const { h, xy } = paths(), i0 = segStart(seg) * 4, i1 = i0 + S.stages[stage].segs[seg][0] * 4, now = Math.min(h.length - 1, Math.floor(pos * 4));
+  let c = $("prof"), g = c.getContext("2d"); g.fillStyle = "#15161a"; g.fillRect(0, 0, c.width, c.height);
+  const lo = Math.min(0, ...h), hi = Math.max(1, ...h), sx = c.width / h.length, sy = (c.height - 14) / (hi - lo);
+  g.fillStyle = "#35527f"; g.fillRect(i0 * sx, 0, (i1 - i0) * sx, c.height);
+  g.strokeStyle = "#dcdee2"; g.beginPath(); h.forEach((v, i) => g.lineTo(i * sx, c.height - 7 - (v - lo) * sy)); g.stroke();
+  g.fillStyle = "#e5c07b"; g.fillRect(now * sx - 1, 0, 2, c.height);
+  c = $("plan"); g = c.getContext("2d"); g.fillStyle = "#15161a"; g.fillRect(0, 0, c.width, c.height);
+  const xs = xy.map(p => p[0]), ys = xy.map(p => p[1]), x0 = Math.min(...xs), y0 = Math.min(...ys), k = Math.min((c.width - 30) / (Math.max(...xs) - x0 || 1), (c.height - 30) / (Math.max(...ys) - y0 || 1));
+  const ox = (c.width - (Math.max(...xs) - x0) * k) / 2;
+  planPts = xy.map(p => [ox + (p[0] - x0) * k, 15 + (p[1] - y0) * k]);
+  const run = (a, b, col, w) => { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); for (let i = a; i < b; i++) g.lineTo(...planPts[i]); g.stroke(); };
+  run(0, xy.length, "#6d7380", 5); run(i0, i1, "#8fb7ff", 7); g.lineWidth = 1;
+  g.fillStyle = "#e5c07b"; g.beginPath(); g.arc(...planPts[now], 5, 0, 7); g.fill(); g.fillStyle = "#dcdee2"; g.fillText("start", planPts[0][0] + 8, planPts[0][1]);
+}
+let last = 0;
+function tick(t) {
+  if (driving && tab === "track" && S) {
+    if (t - last >= 39) { last = t; pos = mod(pos + (+$("speed").value >> 1) / 256, len(stage)); drawView(); const i = segAt(pos); if (i !== seg) { seg = i; markSeg(); } drawMaps(); }
+  }
+  requestAnimationFrame(tick);
+}
+function drawView() { drawRoad($("view"), stage, pos); $("at").textContent = `Piece ${segAt(pos) + 1}, ${pos.toFixed(1)} of ${len(stage)}`; }
+function markSeg() { [...$("segs").rows].forEach((r, i) => r.classList.toggle("sel", i === seg)); }
+
+function swatches(parent, label, n, get, set) {
+  const r = document.createElement("div"); r.className = "row"; r.style.gap = "3px";
+  const l = document.createElement("span"); l.className = "lab"; l.style.width = "80px"; l.textContent = label; r.append(l);
+  for (let i = 0; i < n; i++) { const b = document.createElement("button"); b.className = "sw" + (get() === i ? " on" : ""); b.style.background = PAL[i]; b.title = COLNAMES[i]; b.setAttribute("aria-label", label + ": " + COLNAMES[i]); b.onclick = () => change(() => set(i)); r.append(b); }
+  parent.append(r);
+}
+function field(parent, label, get, set, a, b, hint, st = 1) {
+  const r = document.createElement("div"); r.className = "row";
+  const l = document.createElement("label"), s = document.createElement("span"), i = document.createElement("input"); s.className = "lab"; s.textContent = label;
+  i.type = "number"; i.min = a; i.max = b; i.step = st; i.value = get(); i.onchange = () => { change(() => set(num(i, a, b, st))); i.value = get(); }; l.append(s, i); r.append(l);
+  if (hint) { const h = document.createElement("span"); h.className = "cap"; h.style.margin = 0; h.textContent = hint; r.append(h); }
+  parent.append(r);
+}
+function drawTrack() {
+  const st = S.stages[stage]; seg = Math.min(seg, st.segs.length - 1); pos = mod(pos, len(stage));
+  $("stages").replaceChildren(...S.stages.map((s, i) => { const b = document.createElement("button"); b.textContent = `${i + 1}. ${s.name}`; b.className = i === stage ? "on" : ""; b.onclick = () => { stage = i; seg = 0; pos = 0; draw(); }; return b; }));
+  const total = S.stages.reduce((a, s) => a + s.segs.length, 0);
+  $("budget").textContent = `${total} of ${MAXSEG} pieces used. This stage: ${st.segs.length}, about ${Math.round(len(stage) * 256 / 80 / 25)} s at 160 km/h.`;
+  $("stAdd").disabled = S.stages.length >= MAXSTAGE || total + st.segs.length > MAXSEG; $("stDel").disabled = S.stages.length < 2; $("stUp").disabled = !stage; $("stDown").disabled = stage === S.stages.length - 1;
+  $("stName").value = st.name; $("stTimeL").textContent = stage ? "Seconds added on reaching it" : "Seconds on the clock at the start"; $("stTime").value = st.time; $("stTraffic").value = st.traffic;
+  $("stCols").replaceChildren();
+  swatches($("stCols"), "Grass", 16, () => st.grassA, v => st.grassA = v); swatches($("stCols"), "Stripe", 16, () => st.grassB, v => st.grassB = v);
+  swatches($("stCols"), "Sky", 16, () => st.sky, v => st.sky = v); swatches($("stCols"), "Mountains", 8, () => st.mountain, v => st.mountain = v);
+  $("segs").replaceChildren(...st.segs.map((s, i) => {
+    const tr = document.createElement("tr"); tr.className = i === seg ? "sel" : "";
+    const td = (...e) => { const t = document.createElement("td"); t.append(...e); tr.append(t); };
+    td(String(i + 1));
+    [[4, 60, 4, "Length"], [-7, 7, 1, "Curve"], [-7, 7, 1, "Hill"]].forEach(([a, b, q, nm], k) => {
+      const e = document.createElement("input"); e.type = "number"; e.min = a; e.max = b; e.step = q; e.value = s[k]; e.setAttribute("aria-label", `${nm} of piece ${i + 1}`);
+      e.onfocus = () => { if (seg !== i) { seg = i; pos = segStart(i); markSeg(); drawView(); drawMaps(); } }; e.onchange = () => change(() => { s[k] = num(e, a, b, q); }); td(e);
+    });
+    const bt = (t, title, dis, fn) => { const b = document.createElement("button"); b.textContent = t; b.title = title; b.setAttribute("aria-label", title); b.disabled = dis; b.onclick = () => change(fn); return b; };
+    td(bt("+", "Add a piece after this", total >= MAXSEG, () => { st.segs.splice(i + 1, 0, [12, 0, 0]); seg = i + 1; pos = segStart(seg); }), " ", bt("×", "Delete this piece", st.segs.length < 2, () => { st.segs.splice(i, 1); }), " ",
+      bt("↑", "Move up", !i, () => { st.segs.splice(i - 1, 0, st.segs.splice(i, 1)[0]); seg = i - 1; }), bt("↓", "Move down", i === st.segs.length - 1, () => { st.segs.splice(i + 1, 0, st.segs.splice(i, 1)[0]); seg = i + 1; }));
+    return tr;
+  }));
+  drawView(); drawMaps();
+}
+
+// ---------- graphics ----------
+const PICS = [...CARS.map((s, i) => ({ k: "car", i, n: `Car ${s[0]} × ${s[1]}` })), ...SIGNS.map((s, i) => ({ k: "sign", i, n: `Billboard ${s[0]} × ${s[1]}` })), { k: "skyline", i: 0, n: "Skyline" }];
+const rowsOf = () => pic.k === "car" || pic.k === "sign" ? S[pic.k][pic.i] : S[pic.k];
+const flat = () => pic.k === "skyline";
+const pixCol = v => flat() ? (v === "1" ? PAL[S.stages[stage].mountain] : PAL[S.stages[stage].sky]) : [PAL[0], PAL[0], PAL[pic.k === "car" ? S.gameplay.carColour : 2], PAL[1]][v];
+let cell = 20, aspect = 1.67, turn = 0;
+// the player's car in a turn: the top rows slide 1 pixel, and the first of them another, as in game.asm
+const leaned = r => { const [two, one] = S.gameplay.lean ??= [2, 8]; return r.map((q, y) => { const k = ((y < two) + (y < one)) * -turn; return Array.from(q, (_, x) => q[mod(x - k, q.length)]).join(""); }); };
+function drawPic() {
+  $("pics").replaceChildren(...PICS.map(p => { const b = document.createElement("button"); b.textContent = p.n; b.className = p.k === pic.k && p.i === pic.i ? "on" : ""; b.onclick = () => { pic = { k: p.k, i: p.i }; if (flat() && pen > 1) pen = 1; draw(); }; return b; }));
+  const r = rowsOf(), w = r[0].length, h = r.length;
+  cell = clamp(Math.floor(760 / w / aspect), 6, 24); const cw = Math.round(cell * aspect);
+  const pens = flat() ? [["0", "Clear"], ["1", "Solid"]] : [["1", "Black"], ["2", pic.k === "car" ? "Paintwork" : "Red"], ["3", "White"]];
+  if (!pens.some(p => +p[0] === pen)) pen = +pens.at(-1)[0];
+  $("pens").replaceChildren(...pens.map(([v, n]) => { const b = document.createElement("button"); b.textContent = n; b.style.borderLeft = `16px solid ${pixCol(v)}`; b.className = +v === pen ? "on" : ""; b.onclick = () => { pen = +v; draw(); }; return b; }));
+  const c = $("big"), g = c.getContext("2d"); c.width = w * cw; c.height = h * cell;
+  r.forEach((q, y) => { for (let x = 0; x < w; x++) { g.fillStyle = pixCol(q[x]); g.fillRect(x * cw, y * cell, cw, cell); } });
+  g.strokeStyle = "#ffffff30"; g.beginPath(); for (let x = 0; x <= w; x++) { g.moveTo(x * cw + .5, 0); g.lineTo(x * cw + .5, h * cell); } for (let y = 0; y <= h; y++) { g.moveTo(0, y * cell + .5); g.lineTo(w * cw, y * cell + .5); } g.stroke();
+  const s = $("small"), reps = pic.k === "skyline" ? 2 : 1, ux = pic.k === "skyline" ? 1 : 2, uy = pic.k === "skyline" ? 1 : 2; s.width = w * ux * reps + 8; s.height = h * uy + 8; s.style.width = s.width * 3.33 + "px"; s.style.height = s.height * 2 + "px";
+  const sg = s.getContext("2d"); sg.fillStyle = PAL[0]; sg.fillRect(0, 0, s.width, s.height);
+  const mine = pic.k === "car" && pic.i === 0, shown = mine ? leaned(r) : r;
+  $("turns").hidden = $("leanSet").hidden = !mine;
+  for (const b of $("turns").children) { b.className = +b.dataset.t === turn ? "on" : ""; b.onclick = () => { turn = +b.dataset.t; draw(); }; }
+  if (mine) {
+    const e = $("leanSet"), l = S.gameplay.lean; e.replaceChildren();
+    field(e, "Rows that slide 1 pixel", () => l[1], v => l[1] = v, 1, 12, "in a turn, counting from the top"); field(e, "Rows that slide another", () => l[0], v => l[0] = v, 1, 12, "from the top. Pixels that go off one side come back on the other");
+    s.style.width = s.width * 8.33 + "px"; s.style.height = s.height * 5 + "px";
+  }
+  for (let k = 0; k < reps; k++) shown.forEach((q, y) => { for (let x = 0; x < w; x++) { sg.fillStyle = (mine && q[x] === "2" ? PAL[S.gameplay.playerColour] : pixCol(q[x])); sg.fillRect(4 + (k * w + x) * ux, 4 + y * uy, ux, uy); } });
+  $("gShrink").hidden = !(pic.k === "car" || pic.k === "sign") || pic.i === S[pic.k].length - 1;
+  $("gCap").textContent = { car: "The first size is also the player's car. Cars are solid blocks: black is road colour, so use it for the corners. Paintwork takes the colours on the Gameplay tab.", sign: "Billboards are solid blocks too: black shows against the grass.", skyline: "80 pixels wide, shown twice across the screen. Below it is solid mountain down to the horizon." }[pic.k];
+}
+function shift(dx, dy) { change(() => { const r = rowsOf(), h = r.length, w = r[0].length, o = r.map((_, y) => Array.from({ length: w }, (_, x) => r[mod(y - dy, h)][mod(x - dx, w)]).join("")); o.forEach((q, i) => r[i] = q); }); }
+function paint(e) {
+  const b = $("big").getBoundingClientRect(), r = rowsOf(), x = Math.floor((e.clientX - b.left) / b.width * r[0].length), y = Math.floor((e.clientY - b.top) / b.height * r.length);
+  if (x < 0 || y < 0 || y >= r.length || x >= r[0].length) return;
+  change(() => { r[y] = r[y].slice(0, x) + (e.buttons & 2 ? (flat() ? "0" : "1") : pen) + r[y].slice(x + 1); });
+}
+
+// ---------- sound: the VIC's voices, near enough ----------
+let ac = null, vox = null, timer = null;
+const freq = (v, r) => 1108405 / [256, 128, 64, 32][v] / Math.max(1, 128 - (r & 127));
+function audio() {
+  if (!ac) {
+    ac = new AudioContext(); const out = ac.createGain(); out.gain.value = .12; out.connect(ac.destination);
+    const nb = ac.createBuffer(1, 1 << 16, ac.sampleRate), d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() < .5 ? -1 : 1;
+    vox = [0, 1, 2, 3].map(v => { const g = ac.createGain(); g.gain.value = 0; g.connect(out); let s; if (v < 3) { s = ac.createOscillator(); s.type = "square"; } else { s = ac.createBufferSource(); s.buffer = nb; s.loop = true; } s.connect(g); s.start(); return { s, g }; });
+  }
+  ac.resume();
+}
+function reg(v, r, t) { const o = vox[v]; if (r < 128) return o.g.gain.setValueAtTime(0, t); if (v < 3) o.s.frequency.setValueAtTime(freq(v, r), t); else o.s.playbackRate.setValueAtTime(clamp(freq(3, r) / ac.sampleRate, .001, 8), t); o.g.gain.setValueAtTime(1, t); }
+function quiet() { if (timer) clearInterval(timer); timer = null; if (vox) for (const o of vox) { o.g.gain.cancelScheduledValues(0); o.g.gain.value = 0; if (o.s.frequency) o.s.frequency.cancelScheduledValues(0); } $("mPlay").textContent = "Play"; }
+function playFrames(fn) {    // fn(frame) -> [voice, value] pairs, or null at the end
+  quiet(); audio(); let f = 0; const t0 = ac.currentTime + .06; let done = false;
+  timer = setInterval(() => { while (!done && t0 + f * .04 < ac.currentTime + .15) { const l = fn(f); if (!l) { done = true; [0, 1, 2, 3].forEach(v => reg(v, 0, t0 + f * .04)); setTimeout(quiet, 300); break; } for (const [v, r] of l) reg(v, r, t0 + f * .04); f++; } }, 40);
+}
+const tuneAt = f => { const M = S.music, st = Math.floor(f / M.tempo), n = st % (M.order[0].length * 16), bar = n >> 4; return f % M.tempo ? [] : [0, 1, 2, 3].flatMap(v => { const c = M.patterns[M.order[v][bar]][n & 15]; return c ? [[v, M.scale[c]]] : []; }); };
+const effect = e => f => f >= e.len ? null : [[e.voice, mod(e.start + e.step * f, 256)]];
+const engine = f => { let r = f < 160 ? Math.floor(S.gameplay.topSpeed * (1 - Math.exp(-f * S.gameplay.acceleration / 256))) : -1; if (r < 0) return null; while (r >= S.sound.gearTop) r -= S.sound.gearDrop; return [[0, S.sound.engineBase + r]]; };
+function drawSound() {
+  const e = $("eng"), s = S.sound; e.replaceChildren();
+  field(e, "Idle pitch", () => s.engineBase, v => s.engineBase = Math.min(v, 254 - s.gearTop), 128, 200, "", 1); field(e, "Changes up after", () => s.gearTop, v => { s.gearTop = Math.min(Math.max(v, s.gearDrop + 1), 254 - s.engineBase); }, 8, 110, "steps of pitch"); field(e, "Drops by", () => s.gearDrop, v => { s.gearDrop = Math.min(v, s.gearTop - 1); }, 4, 109, "on each change");
+  field(e, "On the grass", () => s.offroad, v => s.offroad = v, 0, 254, "noise"); field(e, "Tyres squealing", () => s.skid, v => s.skid = v, 0, 254, "noise");
+  $("fx").replaceChildren(...s.effects.map(f => {
+    const tr = document.createElement("tr"), td = x => { const t = document.createElement("td"); t.append(x); tr.append(t); }; td(f.name);
+    const sel = document.createElement("select"); VOICES.forEach((n, i) => sel.add(new Option(n, i))); sel.value = f.voice; sel.onchange = () => change(() => f.voice = +sel.value); sel.setAttribute("aria-label", f.name + " voice"); td(sel);
+    [["start", 0, 254], ["step", -20, 20], ["len", 1, 100]].forEach(([k, a, b]) => { const i = document.createElement("input"); i.type = "number"; i.min = a; i.max = b; i.value = f[k]; i.setAttribute("aria-label", f.name + " " + k); i.onchange = () => change(() => f[k] = num(i, a, b)); td(i); });
+    const b = document.createElement("button"); b.textContent = "Play"; b.onclick = () => playFrames(effect(f)); td(b); return tr;
+  }));
+  const M = S.music; $("tempo").value = M.tempo; $("inGame").checked = M.inGame;
+  const t = document.createElement("table"); const hd = t.insertRow(); hd.insertCell().textContent = "Bar"; M.order[0].forEach((_, b) => { const c = hd.insertCell(); c.textContent = b + 1; c.className = "cap"; });
+  VOICES.forEach((n, v) => { const r = t.insertRow(); r.insertCell().textContent = n; M.order[v].forEach((p, b) => { const i = document.createElement("input"); i.type = "number"; i.min = 1; i.max = M.patterns.length; i.value = p + 1; i.setAttribute("aria-label", `${n}, bar ${b + 1}: pattern`); if (p === pat) i.className = "now"; i.onchange = () => change(() => M.order[v][b] = num(i, 1, M.patterns.length) - 1); i.onfocus = () => { if (pat !== M.order[v][b]) { pat = M.order[v][b]; $("pat").value = pat; drawRoll(); } }; r.insertCell().append(i); }); });
+  $("order").replaceChildren(t); $("barAdd").disabled = M.order[0].length >= MAXBAR; $("barDel").disabled = M.order[0].length < 2;
+  $("pat").replaceChildren(...M.patterns.map((_, i) => new Option(i + 1, i))); $("pat").value = pat; $("patAdd").disabled = M.patterns.length >= MAXPAT;
+  $("scale").replaceChildren(...M.scale.slice(2).map((v, k) => { const i = document.createElement("input"); i.type = "number"; i.min = 128; i.max = 254; i.value = v; i.setAttribute("aria-label", `Pitch ${k + 1}`); i.onchange = () => change(() => M.scale[k + 2] = num(i, 128, 254)); return i; }));
+  drawRoll();
+}
+function drawRoll() {
+  const c = $("roll"), g = c.getContext("2d"), p = S.music.patterns[pat], w = c.width / 16, h = c.height / 15;
+  for (let y = 0; y < 15; y++) for (let x = 0; x < 16; x++) { const v = 15 - y; g.fillStyle = p[x] === v ? (v === 1 ? "#ff9b8f" : "#8fb7ff") : v === 1 ? "#3a2c2c" : x & 4 ? "#2f333a" : "#272a30"; g.fillRect(x * w, y * h, w - 1, h - 1); }
+}
+
+// ---------- gameplay ----------
+function drawGame() {
+  const e = $("game"), g = S.gameplay; e.replaceChildren();
+  g.lean ??= [2, 8]; g.offroadSlow ??= 10; g.crashes ??= 3;       // files from before there were these
+  field(e, "Top speed", () => g.topSpeed, v => g.topSpeed = v, 100, 220, "km/h"); field(e, "Acceleration", () => g.acceleration, v => g.acceleration = v, 1, 4); field(e, "Brakes", () => g.brake, v => g.brake = v, 1, 10, "km/h lost a frame, 25 a second");
+  field(e, "Speed on the grass", () => g.offroadSpeed, v => g.offroadSpeed = v, 20, 200, "km/h at most"); field(e, "Slowing on the grass", () => g.offroadSlow, v => g.offroadSlow = v, 1, 20, "km/h lost a frame, above that"); field(e, "Steering", () => g.steer, v => g.steer = v, 1, 4, "pixels a frame. The hardest bends at full speed push out by 5");
+  field(e, "Crashes in a game", () => g.crashes, v => g.crashes = v, 1, 9, "the last one ends it");
+  swatches(e, "Your car", 8, () => g.playerColour, v => g.playerColour = v); swatches(e, "Traffic", 8, () => g.carColour, v => g.carColour = v);
+  const p = document.createElement("p"); p.className = "cap"; p.textContent = "The traffic's colour is also the darker half of the kerbs."; e.append(p);
+}
+function draw() {
+  document.body.dataset.tab = tab; document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  $("undo").disabled = !undoS.length; $("redo").disabled = !redoS.length;
+  if (S) ({ track: drawTrack, gfx: drawPic, sound: drawSound, play: drawGame })[tab]();
+}
+
+// ---------- wiring ----------
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => { tab = b.dataset.tab; quiet(); draw(); });
+$("save").onclick = save; $("reload").onclick = reload; $("folder").onclick = openFolder; $("undo").onclick = () => step(undoS, redoS); $("redo").onclick = () => step(redoS, undoS);
+$("jsonFile").onchange = async e => { try { load(check(JSON.parse(await e.target.files[0].text()))); } catch (x) { say(x.message); } };
+$("stName").onchange = e => change(() => S.stages[stage].name = e.target.value.trim() || "Stage"); $("stTime").onchange = e => change(() => S.stages[stage].time = num(e.target, 0, 99)); $("stTraffic").onchange = e => change(() => S.stages[stage].traffic = num(e.target, 0, 200, 2));
+$("stAdd").onclick = () => change(() => { S.stages.splice(stage + 1, 0, JSON.parse(JSON.stringify(S.stages[stage]))); stage++; S.stages[stage].name += " 2"; });
+$("stDel").onclick = () => change(() => { S.stages.splice(stage, 1); stage = Math.min(stage, S.stages.length - 1); });
+$("stUp").onclick = () => change(() => { S.stages.splice(stage - 1, 0, S.stages.splice(stage, 1)[0]); stage--; }); $("stDown").onclick = () => change(() => { S.stages.splice(stage + 1, 0, S.stages.splice(stage, 1)[0]); stage++; });
+$("drive").onclick = () => { driving = !driving; $("drive").textContent = driving ? "Stop" : "Drive"; };
+const goTo = p => { pos = clamp(p, 0, len(stage) - .1); seg = segAt(pos); markSeg(); drawView(); drawMaps(); };
+$("prof").onclick = e => S && goTo(e.offsetX / $("prof").width * len(stage));
+$("plan").onclick = e => { if (!S) return; let b = 0, d = 1e9; planPts.forEach((p, i) => { const q = Math.hypot(p[0] - e.offsetX, p[1] - e.offsetY); if (q < d) { d = q; b = i; } }); goTo(b / 4); };
+$("big").onpointerdown = e => { if (!S) return; $("big").setPointerCapture(e.pointerId); hold(); paint(e); }; $("big").onpointermove = e => { if (held) paint(e); }; $("big").onpointerup = $("big").onpointercancel = release; $("big").oncontextmenu = e => e.preventDefault();
+$("gFlip").onclick = () => change(() => { const r = rowsOf(); r.forEach((q, i) => r[i] = [...q].reverse().join("")); }); $("gL").onclick = () => shift(-1, 0); $("gR").onclick = () => shift(1, 0); $("gU").onclick = () => shift(0, -1); $("gD").onclick = () => shift(0, 1);
+$("gClear").onclick = () => change(() => { const r = rowsOf(); r.forEach((q, i) => r[i] = (flat() ? "0" : "1").repeat(q.length)); });
+$("gShrink").onclick = () => change(() => { const r = rowsOf(), H = r.length, W = r[0].length; for (let k = pic.i + 1; k < S[pic.k].length; k++) { const [w, h] = (pic.k === "car" ? CARS : SIGNS)[k]; S[pic.k][k] = Array.from({ length: h }, (_, y) => Array.from({ length: w }, (_, x) => r[Math.floor((y + .5) * H / h)][Math.floor((x + .5) * W / w)]).join("")); } });
+$("rev").onclick = () => playFrames(engine); $("mPlay").onclick = () => { if (timer) return quiet(); playFrames(tuneAt); $("mPlay").textContent = "Stop"; };
+$("tempo").onchange = e => change(() => S.music.tempo = num(e.target, 1, 20)); $("inGame").onchange = e => change(() => S.music.inGame = e.target.checked);
+$("barAdd").onclick = () => change(() => S.music.order.forEach(o => o.push(o.at(-1)))); $("barDel").onclick = () => change(() => S.music.order.forEach(o => o.pop()));
+$("pat").onchange = e => { pat = +e.target.value; draw(); }; $("patAdd").onclick = () => change(() => { S.music.patterns.push([...S.music.patterns[pat]]); pat = S.music.patterns.length - 1; });
+$("roll").onpointerdown = e => { if (!S) return; const c = $("roll"), x = clamp(Math.floor(e.offsetX / c.clientWidth * 16), 0, 15), v = 15 - clamp(Math.floor(e.offsetY / c.clientHeight * 15), 0, 14); change(() => { const p = S.music.patterns[pat]; p[x] = p[x] === v ? 0 : v; }); };
+addEventListener("keydown", e => { if (!(e.ctrlKey || e.metaKey)) return; const k = e.key.toLowerCase(); if (k === "s") { e.preventDefault(); document.activeElement.blur(); save(); } else if (e.target.tagName !== "INPUT" || e.target.type === "range") { if (k === "z" && !e.shiftKey) { e.preventDefault(); step(undoS, redoS); } else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); step(redoS, undoS); } } });
+addEventListener("beforeunload", e => { if (dirty) e.preventDefault(); });
+draw(); start(); requestAnimationFrame(tick);
+</script>
+</body>
+</html>
