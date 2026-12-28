@@ -35,7 +35,7 @@ numbers $0E and $18, so the handler sits at $180E.
 busy ones up to 43,300. Every few minutes one runs over, by a few hundred cycles at
 most in the tests, and is shown a fiftieth of a second late.
 
-**Space:** `vicdrive.prg` is 3357 bytes, of the 3583 there are.
+**Space:** `vicdrive.prg` is 3356 bytes, of the 3583 there are.
 
 - It's packed, ZX0 style. The unpacker runs in zero page and fills
   memory to $1FFF.

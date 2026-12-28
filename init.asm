@@ -298,13 +298,14 @@ i_rinit !byte 32, 0, ROWS, 0, 1, 0, ROWS-1, 0, 62, 32
         sta LHI+1,x
         dex
         bpl -
-        lda #<(BM + CROWS * 160 - $500)
+        lda #<(BM + CROWS * 160 - $600)
         sta t0
-        lda #>(BM + CROWS * 160 - $500)
+        lda #>(BM + CROWS * 160 - $600)
         sta t1
-        ldx #5
+        ldx #6                  ; (with the page at BM, all of it)
         lda #0
         tay
+!if CROWS * 160 > $700 | CROWS * 160 < $600 { !error "the clearing loop is for 10 rows" }
 !ifdef PHASE { !fill PHASE, $ea }        ; (test builds: catch the beam at other moments)
         jmp LAST
 i_hud   !scr "left hit speed  time"
@@ -346,7 +347,7 @@ i_lanes !byte 0, 80, 176, 128, 16
 LAST    = buf
 i_last
 !pseudopc LAST {
--       sta (t0),y              ; (A = 0, X = 5, Y = 0, t0: BM + $a0)
+-       sta (t0),y              ; (A = 0, X = 6, Y = 0, t0: BM + $40)
         sta BM,y
         iny
         bne -

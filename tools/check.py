@@ -39,6 +39,8 @@ elif what == "title":                               # the release build: title, 
     for i in range(20):
         s.go()
     ok(s.z("mlo") == 0 and s.z("mhi") == 4, "starts at the title")
+    junk = [(c, y) for c in range(20) for y in range(2 * s.z("dirty")) if s.m[0x1028 + c * 80 + y]]
+    ok(s.z("dirty") > 0 and not junk, f"nothing in the picture above the road {junk[:3]}")
     shot(s, os.path.join(R, "gen/t/title0.png"))
     s.go(" ").go(" ")
     ok(s.z("mlo") == 1 and s.z("over") == 255, "SPACE starts the race")
