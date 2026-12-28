@@ -154,10 +154,11 @@ hund    = $50
 skid    = $51
 sfxt    = $53
 ZEND    = $54
-leans   = $7e                   ; which way the car is drawn leaning, and which way it should be
+leans   = $01                   ; which way the car is drawn leaning, and which way it should be
 steer   = $7f
-mlo     = $79
-masks   = $7a                   ; 4: from init
+mlo     = $00
+masks   = $77                   ; 4: from init
+sign1   = $7b                   ; 4: how far into each stage its first sign is: from init
 sfxr    = $54
 sfxv    = $55
 sfxs    = $56
@@ -169,14 +170,15 @@ ozh     = $5f
 ol2     = $64                   ; 2 x (64 + right of the middle of the road)
 otg     = $69                   ; traffic: where it's heading
 on      = $6e                   ; 5: depth it's drawn at
-onear   = $74                   ; 5: rows its wheels are below the bottom of the screen
+onear   = $73 - 1               ; objects 1-4: rows its wheels are below the bottom of the screen
 buf     = $80                   ; 64
-srow    = $c0                   ; 5 each: rows still to draw
-soff    = $c5
-scol    = $ca
-sph     = $cf
-swid    = $d4
-notes   = $de                   ; 16; and 4 x 4 for the effects: from init
+srow    = $c0 - 1               ; objects 1-4: rows still to draw
+soff    = $c4 - 1
+scol    = $c8 - 1
+sph     = $cc - 1
+swid    = $d0 - 1
+signed  = $d4                   ; a routine, 12 bytes at most: from init
+notes   = $e0                   ; 16; and 4 x 4 for the effects: from init
 !if DEBUG {                     ; (test builds have more memory)
 dbg_i   = $2f00
 dbg_cnt = $2f01
@@ -212,6 +214,7 @@ PACK_GAP = 30
         dex
         bpl -
 !ifdef STAGE { lda #STAGE }     ; (test builds)
+        tax
         jsr set_stage
 !if START {
         lda #START
@@ -228,6 +231,44 @@ PACK_GAP = 30
 !source "gen/skyline.a"
 !source "gen/data.a"
 ; ---------- whatever fits below the NMI handler ----------
+; ---------- the numbers ----------
+!zone hud
+hud     lda timer
+        ldx #1
+        jsr bcd
+        sta t0                  ; (A = 0)
+        sta t1
+        lda spdh                ; speed, in decimal
+        sta t2
+        ldy #8
+        sed
+-       asl t2
+        lda t0
+        adc t0
+        sta t0
+        rol t1
+        dey
+        bne -
+        cld
+        ldx #9
+        lda t1
+        jsr digit
+        lda t0
+        jsr bcd
+        inx
+        lda mins
+        jsr digit
+        inx
+        lda secs
+        jsr bcd
+        inx
+        lda hund
+        jsr bcd
+        lda crashes
+        ldx #6
+        jmp digit
+
+!zone early
 ; X = a message, from texts.a
 endgame inc over
 message ldy #45
@@ -251,12 +292,6 @@ print                           ; to screen position Y
         sta msgt
         rts
 
-rnd     lda seed
-        asl
-        bcc +
-        eor #$1d
-+       sta seed
-        rts
 load_seg                        ; the player's piece of road
         ldx cur
         jsr seg_len
@@ -265,40 +300,11 @@ load_seg                        ; the player's piece of road
         jsr signed
         sta pcv
         rts
-signed  and #$0f                ; a nibble, 0 to 15, to -8 to 7
-        sec
-        sbc #8
-        rts
-seg_len lda SEG_LEN,x
-        asl
-        asl
-        and #$3c
-        rts
-; Y times (to the left if negative), A / 256 of a pixel
-push    sta t0
-        tya
-        beq +++
-        bmi .pleft
--       lda pxl                 ; (C is only 1/256: never mind it)
-        adc t0
-        sta pxl
-        bcc +
-        inc pxh
-+       dey
-        bne -
-+++     rts
-.pleft  lda pxl
-        sbc t0
-        sta pxl
-        bcs +
-        dec pxh
-+       iny
-        bne .pleft
-        rts
-; A = stage. X comes back as where its time is, from th_ga
+; X = stage. It comes back as where its time is, from th_ga
 set_stage
-        sta stage
-        tax
+        stx stage
+        lda sign1,x             ; from here the signs come out even: the last is where the stage ends
+        sta ozh+SIGN
         lda th_spd,x
         sta cspd
         ldy #0                  ; gcol, gcol+1, skyc, mtnc
@@ -325,12 +331,6 @@ slow    stx t0                  ; lose X
         bcs +
         lda #0
 +       sta spdh
-        rts
-wipe    ldx #34                 ; the messages' lines
-        lda #$20
--       sta SCREEN + 45,x
-        dex
-        bpl -
         rts
 
 NMIAT   = CHR0 + (14 - ROADROW) + 256 * (CHR0 + (14 - ROADROW) + CROWS)
@@ -365,6 +365,46 @@ nmi     sta na                  ; (the KERNAL has done a SEI, harmless)
         lda na
         ldx nx
         rti
+
+!zone late
+; Y times (to the left if negative), A / 256 of a pixel
+push    sta t0
+        tya
+        beq +++
+        bmi .pleft
+-       lda pxl                 ; (C is only 1/256: never mind it)
+        adc t0
+        sta pxl
+        bcc +
+        inc pxh
++       dey
+        bne -
++++     rts
+.pleft  lda pxl
+        sbc t0
+        sta pxl
+        bcs +
+        dec pxh
++       iny
+        bne .pleft
+        rts
+rnd     lda seed
+        asl
+        bcc +
+        eor #$1d
++       sta seed
+        rts
+seg_len lda SEG_LEN,x
+        asl
+        asl
+        and #$3c
+        rts
+wipe    ldx #34                 ; the messages' lines
+        lda #$20
+-       sta SCREEN + 45,x
+        dex
+        bpl -
+        rts
 
 sfx     tay                     ; A = effect. Keeps X
         lda #0
@@ -642,8 +682,7 @@ drive   lda msgt
         bne +
         ldx #M_END              ; no: that was the last
         jmp endgame
-+       txa
-        jsr set_stage
++       jsr set_stage
         lda th_ga,x             ; (th_time)
         sed
         clc
@@ -691,12 +730,10 @@ traffic ldx #SIGN
 .passed jsr rnd                 ; (A = seed)
         cpx #SIGN
         bne .car
-        and #$e0                ; the next sign, one side or the other
-        beq +
-        lda #$e0
-+       ora #$10
+        lda ol2+SIGN            ; the next sign, on the other side
+        eor #$e0
         sta ol2+SIGN
-        lda #28
+        lda #SIGNGAP            ; (ozh was 0, and ozl stays: they're exactly this far apart)
         sta ozh+SIGN
         bne .new
 .car    lda #FX_PASS            ; overtaken (it is always car 1): the others move up
@@ -706,8 +743,7 @@ traffic ldx #SIGN
         sta ozl+1,x
         lda ozl+3,x
         sta ozl+2,x
-        txa
-        clc
+        txa                     ; (C is clear)
         adc #5
         tax
         cpx #25
@@ -777,15 +813,14 @@ traffic ldx #SIGN
         cmp otg,x
         beq .want
         bcs +
-        adc #8
-+       sec
-        sbc #4
+        adc #9
++       sbc #4                  ; (4 either way)
         sta ol2,x
 .r      rts
 .want   jsr rnd
         and #$7c
+        clc
         adc #64
-        and #$fc
         sta otg,x
         rts
 
@@ -984,43 +1019,6 @@ music   dec mtmr
 +       stx mbar
         rts
 
-; ---------- the numbers ----------
-!zone hud
-hud     lda timer
-        ldx #1
-        jsr bcd
-        sta t0                  ; (A = 0)
-        sta t1
-        lda spdh                ; speed, in decimal
-        sta t2
-        ldy #8
-        sed
--       asl t2
-        lda t0
-        adc t0
-        sta t0
-        rol t1
-        dey
-        bne -
-        cld
-        ldx #9
-        lda t1
-        jsr digit
-        lda t0
-        jsr bcd
-        inx
-        lda mins
-        jsr digit
-        inx
-        lda secs
-        jsr bcd
-        inx
-        lda hund
-        jsr bcd
-        lda crashes
-        ldx #6
-        jmp digit
-
 ; ---------- drawing ----------
 !zone render
 render  ldx #5
@@ -1114,10 +1112,11 @@ render  ldx #5
 
                                 ; anything standing here?
         ldy #NOBJ-1
--       lda on,y
-        cmp n
+        lda n
+-       cmp on,y
         bne +
         jsr place
+        lda n
 +       dey
         bne -
 
@@ -1193,11 +1192,10 @@ render  ldx #5
         bpl -
         lda skyc
         jsr .band
-        lda #<(8 * 71 - 2)
-        sta tl
-        lda #>(8 * 71 - 2)
-        sta th
-        lda skyc
+        ldx #<(8 * 71 - 2)      ; (A is still skyc)
+        stx tl
+        ldx #>(8 * 71 - 2)
+        stx th
         jsr .band
         ldx li                  ; (the top one's time is entry 0's: init sets it)
         sta LCOL,x
@@ -1220,8 +1218,9 @@ render  ldx #5
 .end    lda newd
         sta dirty
 ; ---------- the car, turning ----------
-; The roof goes a pixel across, and its top another: a bit of the car's side shows. It's
-; done in the picture itself, and undone the same way.
+; Its picture is 14 pixels wide, and 12 show. A turn slides it a pixel, so a column of the
+; car's side comes in and the other edge goes. The columns out of sight are in side: with
+; the 3 bytes on screen it goes round in a ring, and so comes back the same way.
 .CAR      = BM + CARCOL * CROWS * 8 + CARROW * 2
         lda steer
         cmp leans
@@ -1231,31 +1230,35 @@ render  ldx #5
         txa                     ; straighten up first
         eor #$ff
         ldx #0
+        !byte $24               ; (skips the tax)
+.new    tax
         stx leans
-        beq .both
-.new    sta leans
-.both   sta t0
-        ldx #LEAN2 * 2 - 1      ; its top rows, then those and some more
-        jsr .shift
-        ldx #LEAN1 * 2 - 1
-.shift  ldy #2                  ; lines 0-X, 2 bits
-.bit    bit t0                  ; turning left, the top goes right
-        bpl .left
-        lda .CAR+CROWS*16,x
+        ldx #12 * 2 - 1
+        asl                     ; turning left, the back goes right
+        bcc .left
+.right  ldy #2                  ; 2 bits
+-       lda side,x
         lsr
         ror .CAR,x
         ror .CAR+CROWS*8,x
         ror .CAR+CROWS*16,x
-        bvs .next               ; (always: t0 is -1 to -5)
-.left   lda .CAR,x
+        ror side,x
+        dey
+        bne -
+        dex
+        bpl .right
+        rts
+.left   ldy #2
+-       lda .CAR,x
         asl
+        rol side,x
         rol .CAR+CROWS*16,x
         rol .CAR+CROWS*8,x
         rol .CAR,x
-.next   dey
-        bne .bit
+        dey
+        bne -
         dex
-        bpl .shift
+        bpl .left
 .done   rts
 
 ; end of a band of colour: list it, and start one of colour A
@@ -1283,22 +1286,16 @@ render  ldx #5
         clc
         adc segend
         sta segend
-        ldy #0
         lda SEG_CUR,x
         jsr signed
         asl
         asl
         sta cul
-        bpl +
-        dey
-+       sty cuh
-        ldy #0
+        sty cuh
         lda SEG_HIL,x
         jsr signed
         sta hil
-        bpl +
-        dey
-+       sty hih
+        sty hih
         rts
 
 ; Kerbs and white line. buf still has the row below's, a column or so away: move them and
@@ -1421,7 +1418,6 @@ putline tsx
 ; shared with the road.
 .draw   dex
         stx srow,y
-        txa
         bne +
         dec nact
 +       sty slot
@@ -1494,8 +1490,7 @@ place   lda sy                  ; rows hidden, by a crest or off the bottom
         lsr
         cpy #SIGN
         bne +
-        clc
-        adc #9
+        adc #9 - 1              ; (C is set)
 +       tax
         lda szwh,x
         lsr
@@ -1548,6 +1543,7 @@ place   lda sy                  ; rows hidden, by a crest or off the bottom
         sta scol,y
 .r      rts
 
+!source "gen/side.a"            ; the columns of the player's car that are out of sight
 game_end
 !if nmi != NMIAT { !error "the NMI handler isn't where the screen says" }
 !if DEBUG = 0 & * > $2000 { !error "the game is ", * - $2000, " bytes too long" }

@@ -32,10 +32,10 @@ at $0318 is in the screen's bottom left corner: the two characters there are
 numbers $0E and $18, so the handler sits at $180E.
 
 **Time:** two PAL frames are 44304 cycles. A usual frame takes 30,000 to 35,000, and
-busy ones up to 43,300. Every few minutes one runs over, by a few hundred cycles at
+busy ones up to 43,900. Every few minutes one runs over, by a few hundred cycles at
 most in the tests, and is shown a fiftieth of a second late.
 
-**Space:** `vicdrive.prg` is 3356 bytes, of the 3583 there are.
+**Space:** `vicdrive.prg` is 3351 bytes, of the 3583 there are.
 
 - It's packed, ZX0 style. The unpacker runs in zero page and fills
   memory to $1FFF.
@@ -75,11 +75,12 @@ then on **Save** writes `game.json`. Run `run.bat` to see it in the game.
 - **Track:** each stage is a list of pieces with a length, a bend and a hill. The
   view on top is drawn with the game's own sums, and **Drive** goes along it.
   Below are the height and the plan. Each stage has its own colours, time and
-  traffic speed. There's room for 64 pieces; 61 are used.
+  traffic speed. There's room for 64 pieces; 61 are used. Road signs are 24 stripes
+  apart, counted back from the end of the stage.
 - **Graphics:** cars and signs, in each of their sizes and the skyline.
   **Make the smaller sizes from this one** saves drawing them all.
-  The big car has buttons to see it turn, and how many of its rows slide. What goes off one
-  side comes back on the other; the build warns if that shows.
+  The big car is 14 pixels wide and shows 12: a turn slides it a pixel, and the column
+  drawn at that side comes in. There are buttons to see it.
 - **Sound:** engine, effects and the tune: 4 voices, up to 32 bars, 12
   patterns. The title plays all four voices. In the race two go on, because the engine
   and the tyres need the others.

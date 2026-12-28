@@ -510,7 +510,7 @@ def s_traffic():
                 d.rectangle((x - 6, 738, x + 26, 770), fill=INK)
         d.rectangle((1240, 150, 1840, 654), fill=mix(BG, tuple(map(int, PAL[5])), .8))
         k, used = 9, ({build_data.CAR_MAP[n >> 2] for _, n in objs[:3] if n < 33}, {build_data.SIGN_MAP[objs[3][1] >> 2]})
-        for y, name, pics in ((180, "car", doc["car"]), (420, "sign", doc["sign"])):
+        for y, name, pics in ((180, "car", [[r[1:13] for r in doc["car"][0]], *doc["car"][1:]]), (420, "sign", doc["sign"])):
             text(d, 1264, y, "Cars" if name == "car" else "Signs", 34, INK)
             x = 1264
             for i, rows in enumerate(pics):

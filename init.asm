@@ -39,6 +39,11 @@ init    ldx #$ff
         sta r_init,x
         dex
         bpl -
+        ldx #i_signed_end - i_signed - 1
+-       lda i_signed,x
+        sta signed,x
+        dex
+        bpl -
         ldx #35
 -       lda i_sizes,x
         sta szoff,x
@@ -250,7 +255,7 @@ i_rinit !byte 32, 0, ROWS, 0, 1, 0, ROWS-1, 0, 62, 32
         inc on,x
         dex
         bpl -
-        ldx #3
+        ldx #7                  ; and sign1
 -       lda i_masks,x
         sta masks,x
         dex
@@ -277,6 +282,8 @@ i_rinit !byte 32, 0, ROWS, 0, 1, 0, ROWS-1, 0, 62, 32
         sta newtop
         lda #$40                ; timer 1 runs on and on
         sta $911b
+        lda #<SYNC              ; (it starts when the high byte's written)
+        sta $9114
         ldx #i_last_end - i_last - 1
 -       lda i_last,x
         sta LAST,x
@@ -338,7 +345,21 @@ next_seg
 dash    !byte $d5, $75, $5d, $57, $f5, $7d, $5f, $57
 !if * > LOW + CHR0 * 8 { !error "too many stages for the space below the bitmap" }
 }
+i_signed                        ; a nibble, 0 to 15, to -8 to 7, and Y its high byte
+!pseudopc signed {
+        ldy #0
+        and #$0f
+        sec
+        sbc #8
+        bcs +
+        dey
++       rts
+}
+i_signed_end
+!if i_signed_end - i_signed > notes - signed { !error "signed is too long" }
 i_masks !byte 0, $c0, $f0, $fc
+!if sign1 != masks + 4 { !error "sign1 is copied with masks" }
+!source "gen/signs.a"
 i_ahead !byte 0, 4, 12, 20, 9
 i_lanes !byte 0, 80, 176, 128, 16
 
@@ -354,8 +375,7 @@ i_last
         inc t1
         dex
         bne -
-        ldx #CARROW * 2         ; the player's car
-        ldy #0
+        ldx #CARROW * 2         ; the player's car (Y = 0)
 -       lda LCOL+1,y
         sta BM + CARCOL * CROWS * 8,x
         sta BM + CARCOL * CROWS * 8 + 1,x
@@ -375,22 +395,20 @@ i_last
         beq -
 -       cmp $9004
         bne -
-        lda #<SYNC
-        sta $9114
         lda #>SYNC
         sta $9115
-        lda LLO+16
+        lda #<((ROADROW - 1) * 568 - 2)
         sta $9116
-        lda LHI+16
+        lda #>((ROADROW - 1) * 568 - 2)
         sta $9117
         lda #$c0
         sta $911e
         jmp start
 }
 i_last_end
-!if LAST + i_last_end - i_last > notes { !error "the last of init doesn't fit" }
+!if LAST + i_last_end - i_last > signed { !error "the last of init doesn't fit" }
 SYNCLINE = 20
 !ifndef SYNCADJ { SYNCADJ = 13 }  ; the middle: 4 to 22 are clean, wherever start-up catches the beam
-SYNC = (TOPLINE - 1 - SYNCLINE) * 71 + 9 + SYNCADJ      ; so that the colours change off the left edge
+SYNC = (TOPLINE - 1 - SYNCLINE) * 71 + 15 + SYNCADJ      ; so that the colours change off the left edge
 !source "gen/init.a"
 init_end

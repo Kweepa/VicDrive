@@ -43,6 +43,8 @@ over to the next. Get through all four and the clock stops: that's your time to 
 - **Start a bend on the inside.** It gives you the whole road to drift across.
 - **Keep off the verge.** It drags you down to 20 km/h almost at once. One slip costs about
   5 seconds; stay there for long and you won't finish.
+- **Count the signs.** Each stage has 7 or 8, evenly spaced, and the last one stands exactly
+  where the stage changes.
 - **Leave room to pass.** Hitting anything, road signs included, costs about as much as a
   slip, and you only get two.
 
@@ -78,8 +80,8 @@ starts it in VICE. You'll need Python 3 with numpy, and the ACME assembler;
 
 ## Technical addendum
 
-- **Memory:** 5K in all, about 3.5K of it free to BASIC. The file is 3356 bytes, and
-  unpacks to fill nearly everything else: 3 bytes are left over.
+- **Memory:** 5K in all, about 3.5K of it free to BASIC. The file is 3351 bytes, and
+  unpacks to fill nearly everything else: not a byte is left over.
 - **Speed:** 25 frames a second. Each is drawn within two PAL frames, 44,304 cycles, give
   or take a very rare late one.
 - **The road** is drawn from the bottom of the screen up. Adding the curve twice for each

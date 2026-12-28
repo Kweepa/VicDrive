@@ -86,7 +86,7 @@
   <canvas id="big"></canvas>
   <div class="row" style="margin-top:10px"><button id="gFlip">Flip</button><button id="gL">←</button><button id="gR">→</button><button id="gU">↑</button><button id="gD">↓</button><button id="gClear">Clear</button><button id="gShrink">Make the smaller sizes from this one</button></div>
   <p class="cap" id="gCap"></p>
-  <h2 style="margin-top:14px">At screen scale</h2><div class="row" id="turns"><button data-t="-1">Turning left</button><button data-t="0">Straight on</button><button data-t="1">Turning right</button></div><canvas id="small"></canvas><div id="leanSet"></div>
+  <h2 style="margin-top:14px">At screen scale</h2><div class="row" id="turns"><button data-t="-1">Turning left</button><button data-t="0">Straight on</button><button data-t="1">Turning right</button></div><canvas id="small"></canvas>
 </main>
 
 <main id="sound">
@@ -114,9 +114,9 @@
 const $ = id => document.getElementById(id), DOC = "game.json", KEY = "vicdrive";
 const PAL = ["#000000","#ffffff","#b61f21","#4df0ff","#b43fff","#44e237","#1a34ff","#dcd71b","#ca5400","#e9b072","#e79293","#9af7fd","#e09fff","#8fe493","#8290ff","#e5de85"];
 const COLNAMES = ["Black","White","Red","Cyan","Purple","Green","Blue","Yellow","Orange","Light orange","Pink","Light cyan","Light purple","Light green","Light blue","Light yellow"];
-const CARS = [[12,12],[10,10],[8,8],[7,7],[5,5],[4,4],[2,2]], SIGNS = [[8,12],[6,9],[4,6],[3,4],[1,2]];
+const CARS = [[14,12],[10,10],[8,8],[7,7],[5,5],[4,4],[2,2]], SIGNS = [[8,12],[6,9],[4,6],[3,4],[1,2]];
 const CARMAP = [-1,6,5,4,3,2,1,0,0], SIGNMAP = [-1,4,3,2,1,1,0,0,0];
-const MAXSEG = 64, MAXPAT = 12, MAXBAR = 32, MAXSTAGE = 4;
+const SIGNGAP = 24, MAXSEG = 64, MAXPAT = 12, MAXBAR = 32, MAXSTAGE = 4;
 const VOICES = ["Bass", "Alto", "Soprano", "Noise"];
 let S = null, tab = "track", stage = 0, seg = 0, pos = 0, driving = false, pic = { k: "car", i: 0 }, pen = 2, pat = 0;
 let undoS = [], redoS = [], dirty = false, dir = null;
@@ -127,8 +127,11 @@ function check(d) {
   if (!d || typeof d !== "object") bad("no data");
   for (const k of ["gameplay", "car", "sign", "skyline", "stages", "sound", "music"]) if (!(k in d)) bad("no " + k);
   if (!d.stages.length || d.stages.some(s => !s.segs.length)) bad("a stage has no road");
+  if (d.car[0][0].length === 12) d.car[0] = d.car[0].map(q => q[11] + q + q[0]);       // files from before it had sides: what went off one edge came back on the other
+  delete d.gameplay.lean;                             // (and how many of its rows slid)
   return d;
 }
+const middle = r => r[0].length === 14 ? r.map(q => q.slice(1, 13)) : r;     // the big car, without the columns that only a turn shows
 const text = () => {        // a line for each row of pixels, piece of road and pattern: easy to read and to diff
   const j = JSON.stringify, blk = (a, f, p) => "[\n" + a.map(x => p + f(x)).join(",\n") + "\n" + p.slice(1) + "]";
   const o = [["version", "1"], ["gameplay", j(S.gameplay)],
@@ -221,6 +224,8 @@ function num(el, a, b, st = 1) { const v = Math.round((+el.value || 0) / st) * s
 
 // ---------- the road, as the game draws it (render in game.asm) ----------
 const mod = (a, b) => (a % b + b) % b;
+// where a stage's signs are, as in tools/build_data.py: evenly spaced, and the last where the stage ends
+const signs = n => { const a = []; for (let q = mod(n - 12, SIGNGAP) + 12; q <= n; q += SIGNGAP) a.push(q); return a; };
 function drawRoad(cv, si, p, px = 0) {
   const st = S.stages[si], segs = st.segs, g = cv.getContext("2d"), W = 80, rows = 40;
   const put = (x, y, w, h, c) => { g.fillStyle = PAL[c]; g.fillRect(x * 2, 40 + y * 2, w * 2, h * 2); };
@@ -232,7 +237,8 @@ function drawRoad(cv, si, p, px = 0) {
   let end = segs[i][0], at = p - base, k = i;
   let x = 126 - px, dx = px / 32, y = rows, dy = 1, cy = rows - 1;
   const objs = []; let m = 0;
-  for (let j = 0; j < 8; j++) objs.push({ z: j * 22 + 9 - mod(p, 22), sign: j & 1, lane: j & 1 ? (j & 2 ? 56 : -56) : (j & 4 ? 24 : -20) });
+  for (let j = 0; j < 4; j++) objs.push({ z: j * 44 + 9 - mod(p, 44), sign: 0, lane: j & 1 ? 24 : -20 });
+  signs(len(si)).forEach((q, j) => { for (const z of [q - p, q - p + len(si)]) if (z > 0) objs.push({ z, sign: 1, lane: j & 1 ? 56 : -56 }); });
   const draws = [];
   for (let n = 32; n >= 4; n--) {
     const z = at + 32 / n;
@@ -250,10 +256,10 @@ function drawRoad(cv, si, p, px = 0) {
   for (const d of draws.reverse()) {
     const set = d.o.sign ? S.sign : S.car, map = d.o.sign ? SIGNMAP : CARMAP, id = map[d.n >> 2];
     if (id < 0) continue;
-    const r = set[id], ww = r[0].length, xx = d.xf + Math.round(d.o.lane * d.n / 32) - (ww >> 1);
+    const r = middle(set[id]), ww = r[0].length, xx = d.xf + Math.round(d.o.lane * d.n / 32) - (ww >> 1);
     r.forEach((q, yy) => { const row = d.sy - r.length + 1 + yy; if (row <= d.clip) for (let c = 0; c < ww; c++) put(xx + c, row, 1, 1, [0, 0, S.gameplay.carColour, 1][q[c]]); });
   }
-  S.car[0].forEach((q, yy) => { for (let c = 0; c < 12; c++) put(32 + c, 26 + yy, 1, 1, [0, 0, S.gameplay.playerColour, 1][q[c]]); });
+  middle(S.car[0]).forEach((q, yy) => { for (let c = 0; c < 12; c++) put(32 + c, 26 + yy, 1, 1, [0, 0, S.gameplay.playerColour, 1][q[c]]); });
   g.fillStyle = PAL[0]; g.fillRect(160, 0, 1, 1);
 }
 const len = si => S.stages[si].segs.reduce((a, s) => a + s[0], 0);
@@ -308,7 +314,7 @@ function drawTrack() {
   const st = S.stages[stage]; seg = Math.min(seg, st.segs.length - 1); pos = mod(pos, len(stage));
   $("stages").replaceChildren(...S.stages.map((s, i) => { const b = document.createElement("button"); b.textContent = `${i + 1}. ${s.name}`; b.className = i === stage ? "on" : ""; b.onclick = () => { stage = i; seg = 0; pos = 0; draw(); }; return b; }));
   const total = S.stages.reduce((a, s) => a + s.segs.length, 0);
-  $("budget").textContent = `${total} of ${MAXSEG} pieces used. This stage: ${st.segs.length}, about ${Math.round(len(stage) * 256 / 80 / 25)} s at 160 km/h.`;
+  $("budget").textContent = `${total} of ${MAXSEG} pieces used. This stage: ${st.segs.length}, about ${Math.round(len(stage) * 256 / 80 / 25)} s at 160 km/h, with ${signs(len(stage)).length} road signs. The last is where the stage ends.`;
   $("stAdd").disabled = S.stages.length >= MAXSTAGE || total + st.segs.length > MAXSEG; $("stDel").disabled = S.stages.length < 2; $("stUp").disabled = !stage; $("stDown").disabled = stage === S.stages.length - 1;
   $("stName").value = st.name; $("stTimeL").textContent = stage ? "Seconds added on reaching it" : "Seconds on the clock at the start"; $("stTime").value = st.time; $("stTraffic").value = st.traffic;
   $("stCols").replaceChildren();
@@ -336,8 +342,8 @@ const rowsOf = () => pic.k === "car" || pic.k === "sign" ? S[pic.k][pic.i] : S[p
 const flat = () => pic.k === "skyline";
 const pixCol = v => flat() ? (v === "1" ? PAL[S.stages[stage].mountain] : PAL[S.stages[stage].sky]) : [PAL[0], PAL[0], PAL[pic.k === "car" ? S.gameplay.carColour : 2], PAL[1]][v];
 let cell = 20, aspect = 1.67, turn = 0;
-// the player's car in a turn: the top rows slide 1 pixel, and the first of them another, as in game.asm
-const leaned = r => { const [two, one] = S.gameplay.lean ??= [2, 8]; return r.map((q, y) => { const k = ((y < two) + (y < one)) * -turn; return Array.from(q, (_, x) => q[mod(x - k, q.length)]).join(""); }); };
+// the player's car: 12 of its 14 columns, and in a turn the 12 a pixel along, as in game.asm
+const turned = r => r.map(q => q.slice(1 + turn, 13 + turn));
 function drawPic() {
   $("pics").replaceChildren(...PICS.map(p => { const b = document.createElement("button"); b.textContent = p.n; b.className = p.k === pic.k && p.i === pic.i ? "on" : ""; b.onclick = () => { pic = { k: p.k, i: p.i }; if (flat() && pen > 1) pen = 1; draw(); }; return b; }));
   const r = rowsOf(), w = r[0].length, h = r.length;
@@ -348,19 +354,21 @@ function drawPic() {
   const c = $("big"), g = c.getContext("2d"); c.width = w * cw; c.height = h * cell;
   r.forEach((q, y) => { for (let x = 0; x < w; x++) { g.fillStyle = pixCol(q[x]); g.fillRect(x * cw, y * cell, cw, cell); } });
   g.strokeStyle = "#ffffff30"; g.beginPath(); for (let x = 0; x <= w; x++) { g.moveTo(x * cw + .5, 0); g.lineTo(x * cw + .5, h * cell); } for (let y = 0; y <= h; y++) { g.moveTo(0, y * cell + .5); g.lineTo(w * cw, y * cell + .5); } g.stroke();
-  const s = $("small"), reps = pic.k === "skyline" ? 2 : 1, ux = pic.k === "skyline" ? 1 : 2, uy = pic.k === "skyline" ? 1 : 2; s.width = w * ux * reps + 8; s.height = h * uy + 8; s.style.width = s.width * 3.33 + "px"; s.style.height = s.height * 2 + "px";
+  if (pic.k === "car" && pic.i === 0) {                  // the side columns: marked off
+    g.fillStyle = "#ffffff28"; g.fillRect(0, 0, cw, c.height); g.fillRect(13 * cw, 0, cw, c.height);
+    g.strokeStyle = "#8fb7ff"; g.lineWidth = 3; g.beginPath(); for (const x of [1, 13]) { g.moveTo(x * cw, 0); g.lineTo(x * cw, c.height); } g.stroke();
+  }
+  const s = $("small"), reps = pic.k === "skyline" ? 2 : 1, ux = pic.k === "skyline" ? 1 : 2, uy = pic.k === "skyline" ? 1 : 2; s.width = (w === 14 ? 12 : w) * ux * reps + 8; s.height = h * uy + 8; s.style.width = s.width * 3.33 + "px"; s.style.height = s.height * 2 + "px";
   const sg = s.getContext("2d"); sg.fillStyle = PAL[0]; sg.fillRect(0, 0, s.width, s.height);
-  const mine = pic.k === "car" && pic.i === 0, shown = mine ? leaned(r) : r;
-  $("turns").hidden = $("leanSet").hidden = !mine;
+  const mine = pic.k === "car" && pic.i === 0, shown = mine ? turned(r) : r;
+  $("turns").hidden = !mine;
   for (const b of $("turns").children) { b.className = +b.dataset.t === turn ? "on" : ""; b.onclick = () => { turn = +b.dataset.t; draw(); }; }
   if (mine) {
-    const e = $("leanSet"), l = S.gameplay.lean; e.replaceChildren();
-    field(e, "Rows that slide 1 pixel", () => l[1], v => l[1] = v, 1, 12, "in a turn, counting from the top"); field(e, "Rows that slide another", () => l[0], v => l[0] = v, 1, 12, "from the top. Pixels that go off one side come back on the other");
     s.style.width = s.width * 8.33 + "px"; s.style.height = s.height * 5 + "px";
   }
-  for (let k = 0; k < reps; k++) shown.forEach((q, y) => { for (let x = 0; x < w; x++) { sg.fillStyle = (mine && q[x] === "2" ? PAL[S.gameplay.playerColour] : pixCol(q[x])); sg.fillRect(4 + (k * w + x) * ux, 4 + y * uy, ux, uy); } });
+  for (let k = 0; k < reps; k++) shown.forEach((q, y) => { for (let x = 0; x < q.length; x++) { sg.fillStyle = (mine && q[x] === "2" ? PAL[S.gameplay.playerColour] : pixCol(q[x])); sg.fillRect(4 + (k * w + x) * ux, 4 + y * uy, ux, uy); } });
   $("gShrink").hidden = !(pic.k === "car" || pic.k === "sign") || pic.i === S[pic.k].length - 1;
-  $("gCap").textContent = { car: "The first size is also the player's car. Cars are solid blocks: black is road colour, so use it for the corners. Paintwork takes the colours on the Gameplay tab.", sign: "Billboards are solid blocks too: black shows against the grass.", skyline: "80 pixels wide, shown twice across the screen. Below it is solid mountain down to the horizon." }[pic.k];
+  $("gCap").textContent = { car: "The first size is also the player's car. The shaded column at each side only shows in a turn: the left one turning left, the right one turning right, and the column at the other edge goes. Other cars never show them. Cars are solid blocks: black is road colour, so use it for the corners. Paintwork takes the colours on the Gameplay tab.", sign: "Billboards are solid blocks too: black shows against the grass.", skyline: "80 pixels wide, shown twice across the screen. Below it is solid mountain down to the horizon." }[pic.k];
 }
 function shift(dx, dy) { change(() => { const r = rowsOf(), h = r.length, w = r[0].length, o = r.map((_, y) => Array.from({ length: w }, (_, x) => r[mod(y - dy, h)][mod(x - dx, w)]).join("")); o.forEach((q, i) => r[i] = q); }); }
 function paint(e) {
@@ -415,7 +423,7 @@ function drawRoll() {
 // ---------- gameplay ----------
 function drawGame() {
   const e = $("game"), g = S.gameplay; e.replaceChildren();
-  g.lean ??= [2, 8]; g.offroadSlow ??= 10; g.crashes ??= 3;       // files from before there were these
+  g.offroadSlow ??= 10; g.crashes ??= 3;       // files from before there were these
   field(e, "Top speed", () => g.topSpeed, v => g.topSpeed = v, 100, 220, "km/h"); field(e, "Acceleration", () => g.acceleration, v => g.acceleration = v, 1, 4); field(e, "Brakes", () => g.brake, v => g.brake = v, 1, 10, "km/h lost a frame, 25 a second");
   field(e, "Speed on the grass", () => g.offroadSpeed, v => g.offroadSpeed = v, 20, 200, "km/h at most"); field(e, "Slowing on the grass", () => g.offroadSlow, v => g.offroadSlow = v, 1, 20, "km/h lost a frame, above that"); field(e, "Steering", () => g.steer, v => g.steer = v, 1, 4, "pixels a frame. The hardest bends at full speed push out by 5");
   field(e, "Crashes in a game", () => g.crashes, v => g.crashes = v, 1, 9, "the last one ends it");
@@ -443,7 +451,7 @@ $("plan").onclick = e => { if (!S) return; let b = 0, d = 1e9; planPts.forEach((
 $("big").onpointerdown = e => { if (!S) return; $("big").setPointerCapture(e.pointerId); hold(); paint(e); }; $("big").onpointermove = e => { if (held) paint(e); }; $("big").onpointerup = $("big").onpointercancel = release; $("big").oncontextmenu = e => e.preventDefault();
 $("gFlip").onclick = () => change(() => { const r = rowsOf(); r.forEach((q, i) => r[i] = [...q].reverse().join("")); }); $("gL").onclick = () => shift(-1, 0); $("gR").onclick = () => shift(1, 0); $("gU").onclick = () => shift(0, -1); $("gD").onclick = () => shift(0, 1);
 $("gClear").onclick = () => change(() => { const r = rowsOf(); r.forEach((q, i) => r[i] = (flat() ? "0" : "1").repeat(q.length)); });
-$("gShrink").onclick = () => change(() => { const r = rowsOf(), H = r.length, W = r[0].length; for (let k = pic.i + 1; k < S[pic.k].length; k++) { const [w, h] = (pic.k === "car" ? CARS : SIGNS)[k]; S[pic.k][k] = Array.from({ length: h }, (_, y) => Array.from({ length: w }, (_, x) => r[Math.floor((y + .5) * H / h)][Math.floor((x + .5) * W / w)]).join("")); } });
+$("gShrink").onclick = () => change(() => { const r = middle(rowsOf()), H = r.length, W = r[0].length; for (let k = pic.i + 1; k < S[pic.k].length; k++) { const [w, h] = (pic.k === "car" ? CARS : SIGNS)[k]; S[pic.k][k] = Array.from({ length: h }, (_, y) => Array.from({ length: w }, (_, x) => r[Math.floor((y + .5) * H / h)][Math.floor((x + .5) * W / w)]).join("")); } });
 $("rev").onclick = () => playFrames(engine); $("mPlay").onclick = () => { if (timer) return quiet(); playFrames(tuneAt); $("mPlay").textContent = "Stop"; };
 $("tempo").onchange = e => change(() => S.music.tempo = num(e.target, 1, 20)); $("inGame").onchange = e => change(() => S.music.inGame = e.target.checked);
 $("barAdd").onclick = () => change(() => S.music.order.forEach(o => o.push(o.at(-1)))); $("barDel").onclick = () => change(() => S.music.order.forEach(o => o.pop()));
