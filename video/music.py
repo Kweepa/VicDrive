@@ -125,6 +125,16 @@ SOLO = [tune("0:1 D5,1:1 E5,2:1 F5,3:1 A5,4:2 F5,6:2 D5,8:1 E5,9:1 F5,10:2 G5,12
         tune("0:3 F5,3:3 A5,6:2 C6,8:3 A5,11:3 F5,14:2 D5"), tune("0:4 E5,4:4 G#5,8:4 B5,12:2 D6,14:2 B5")]
 BRIDGE = [tune("0:4 G5,4:4 E5,8:6 C5,14:2 D5"), tune("0:8 D5,8:4 B4,12:4 G4"), tune("0:4 C5,4:4 E5,8:6 A5,14:2 B5"), tune("0:8 B5,8:4 G5,12:4 E5"),
           tune("0:4 A5,4:4 F5,8:6 C5,14:2 F5"), tune("0:8 E5,8:4 G5,12:4 C6"), tune("0:6 A5,6:6 F5,12:4 D5"), tune("0:8 E5,8:4 G#5,12:4 B5")]
+NIGHT = [tune("0:10 E5,10:2 D5,12:4 C5"), tune("0:12 D5,12:4 B4"), tune("0:6 C5,6:6 A4,12:4 E5"), tune("0:14 E5,14:2 G5"),
+         tune("0:10 A5,10:2 G5,12:4 F5"), tune("0:12 E5,12:4 G5"), tune("0:6 F5,6:6 D5,12:4 A4"), tune("0:16 B4")]
+ROAD = [tune("0:1 A4,2:1 A4,3:1 C5,5:1 D5,6:2 E5,10:2 D5,12:2 C5,14:2 D5"), tune("0:3 E5,3:3 G5,6:4 E5,12:2 D5,14:2 E5"),
+        tune("0:1 F5,2:1 F5,3:1 E5,5:1 D5,6:2 C5,10:2 D5,12:2 E5,14:2 F5"), tune("0:3 G5,3:3 F5,6:4 D5,12:4 B4"),
+        tune("0:1 A4,2:1 A4,3:1 C5,5:1 D5,6:2 E5,10:2 G5,12:2 A5,14:2 G5"), tune("0:3 E5,3:3 A5,6:4 G5,12:2 E5,14:2 D5"),
+        tune("0:1 C5,2:1 C5,3:1 D5,5:1 E5,6:2 F5,10:2 A5,12:2 G5,14:2 F5"), tune("0:6 E5,6:4 G5,10:2 F#5,12:4 E5")]
+SOLO2 = [tune("0:3 E5,3:3 G5,6:2 C6,8:3 B5,11:3 G5,14:2 E5"), tune("0:2 D5,2:2 G5,4:2 B5,6:2 D6,8:4 B5,12:2 A5,14:2 G5"),
+         tune("0:1 A5,1:1 B5,2:2 C6,4:2 A5,6:2 E5,8:1 A5,9:1 B5,10:2 C6,12:4 E6"), tune("0:4 B5,4:2 G5,6:6 E5,12:2 G5,14:2 B5"),
+         tune("0:3 A5,3:3 F5,6:2 C5,8:3 F5,11:3 A5,14:2 C6"), tune("0:2 G5,2:2 E5,4:2 C5,6:2 E5,8:4 G5,12:4 C6"),
+         tune("0:1 D5,1:1 E5,2:1 F5,3:1 A5,4:4 D6,8:2 C6,10:2 A5,12:2 F5,14:2 D5"), tune("0:4 E5,4:4 G#5,8:4 B5,12:4 E6")]
 GAME = ["Am", "Am", "F", "G", "Am", "Am", "F", "Em"]
 LIFT = ["F", "G", "Am", "Am", "F", "G", "C", "E"]
 OPEN = ["C", "G", "Am", "Em", "F", "C", "Dm", "E"]
@@ -138,6 +148,16 @@ SONG = [("intro", GAME, None, 0, "arp rise"),
         ("theme again", GAME, THEME2, 0, "bass drums arp lead third"),
         ("solo", DARK, SOLO, 0, "octaves drums ride pad solo"),
         ("bridge", OPEN, BRIDGE, 0, "bass drums pad pluck lead echo"),
+        ("night", OPEN, NIGHT, 0, "pad soft pluck half"),
+        ("road, no tune", GAME, None, 0, "octaves drums pluck"),
+        ("road", GAME, ROAD, 0, "bass drums arp lead"),
+        ("chorus again", LIFT, CHORUS, 0, "octaves drums ride pad lead third"),
+        ("breath", DARK + ["F", "G", "Am", "E"], None, 0, "arp low half"),
+        ("road again", GAME, ROAD, 0, "octaves drums ride pad lead echo"),
+        ("second solo", OPEN, SOLO2, 0, "bass drums ride pad solo"),
+        ("bridge again", OPEN, BRIDGE, 0, "octaves drums arp lead third"),
+        ("night again", OPEN, NIGHT, 0, "pad pulse soft half"),
+        ("theme once more", GAME, THEME, 0, "bass drums pluck lead echo"),
         ("hush", LIFT, CHORUS, 0, "pad soft pluck low"),
         ("build", ["F", "G", "Am", "E"], None, 0, "pad pulse roll rise"),
         ("chorus, up", LIFT, CHORUS, 2, "octaves drums ride pad lead third echo arp"),

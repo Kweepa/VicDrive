@@ -26,3 +26,7 @@ desktop.ini
 
 # Claude Code's local settings
 .claude/
+
+# The box art: working files, and the original picture that inlay.py takes the painting from
+box/work/
+box/gemini.webp
