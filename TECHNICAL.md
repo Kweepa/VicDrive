@@ -104,5 +104,5 @@ frames and the longest. Others:
 - `tools/vicsim.py race out.wav 20`: the sound, as a WAV.
 - `tools/shot_real.py out.png 26`: the finished file, loaded on an unexpanded machine.
 - `tools/sizes.py`: how big each routine is.
-- `video/make.py`: makes an explainer video. Needs ffmpeg. (It still describes an earlier
-  version of the game.)
+- `video/make.py`: makes the explainer video from the words in `video/SCRIPT.md`, with the tune
+  as arranged by `video/music.py`. Needs ffmpeg.

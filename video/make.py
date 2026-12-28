@@ -1,10 +1,14 @@
-"""Makes video/vicdrive.mp4, the explainer. The game's own code draws the pictures and plays the sound,
-in tools/vicsim.py; a Windows voice reads the words. Run build.bat first.
+"""Makes video/vicdrive.mp4, the explainer. The words are in video/SCRIPT.md, shown as subtitles; the game's own
+code draws the pictures, in tools/vicsim.py; the music is video/music.py's. Run build.bat first.
 
-python video/make.py            everything
-python video/make.py still N T  scene N at T seconds, to gen/v/still.png"""
+python video/make.py            everything, and puts the times in SCRIPT.md
+python video/make.py scene N    scene N (from 0) again, in the video there is already
+python video/make.py still N T  scene N (from 0) at T seconds, to gen/v/N.png
+python video/make.py editor     new pictures of the editor, with Chrome"""
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import wave
@@ -14,14 +18,17 @@ from PIL import Image, ImageDraw, ImageFont
 
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(R, "tools"))
-from vicsim import PALETTE, Sim, synth, title_regs
+import build_data
+from vicsim import PALETTE, Sim, synth
 
 FFMPEG = r"C:\dev\ffmpeg\bin\ffmpeg.exe"
 OUT = os.path.join(R, "gen", "v")
-W, H, FPS, RATE = 1920, 1080, 25, 44100
+W, H, FPS = 1920, 1080, 25
 BG, PANEL, INK, DIM = (16, 18, 28), (30, 34, 50), (238, 240, 248), (150, 158, 180)
 YEL, RED, GRN, BLU, PUR = (240, 215, 70), (235, 95, 80), (110, 215, 110), (100, 150, 255), (190, 120, 250)
 PAL = np.array(PALETTE, np.uint8)
+RATE, SKID = 44100, 236                             # the noise the game makes for sliding tyres (game.json)
+REGS, NOTES, WAS = {}, [], {}                       # a scene's sounds: the game's, by frame, and small ones of ours
 FONTS = {}
 
 
@@ -55,12 +62,22 @@ def page(title):
     return im, d
 
 
+def note(t, what, value, pitch, quiet=False):
+    """A blip whenever a value changes. The pitch is a step of a five-note scale, so it goes with the tune."""
+    if WAS.get(what, value) != value and not quiet:
+        NOTES.append((t, pitch))
+    WAS[what] = value
+
+
 # ---------- the game ----------
 class Game(Sim):
     def __init__(self, stage=0, start=0, skip=62, calm=False):
         super().__init__(start=start, defines=(f"STAGE={stage}",))
         self.begin()
-        self.calm, self.regs = calm, []
+        self.m[self.lab["music"]] = 0x60            # RTS: its engine, tyres and effects, but not its tune
+        self.m[0x900b] = self.m[0x900c] = 0
+        self.at = 0.0                               # where the driver means to be
+        self.calm = calm
         for _ in range(skip):
             self.go()
 
@@ -68,9 +85,9 @@ class Game(Sim):
         self.m[self.lab[name] + i] = v & 255
 
     def bend(self, curve, hill):                    # the same all along the track
-        for i in range(96):
-            self.m[self.lab["SEG_CUR"] + i] = curve & 15
-            self.m[self.lab["SEG_HIL"] + i] = hill & 15
+        for i in range(64):
+            self.m[self.lab["SEG_CUR"] + i] = curve + 8 & 15
+            self.m[self.lab["SEG_HIL"] + i] = hill + 8 & 15
 
     def quiet(self):
         if self.calm:                               # nobody else about, and always mid-road
@@ -79,10 +96,42 @@ class Game(Sim):
             self.poke("pxh", 0)
             self.poke("pxl", 0)
 
-    def go(self, joy=0x80):
+    def drive(self):
+        """The joystick, held by somebody careful: near the middle, and slow enough for this bend and the next."""
+        m, l = self.m, self.lab
+        me, v = m[l["pxh"]] - (256 if m[l["pxh"]] > 127 else 0), m[l["spdh"]]
+        bend = max(abs((m[l["SEG_CUR"] + (m[l["cur"]] + i) % 64] & 15) - 8) for i in (0, 1))
+        for i in (1, 2, 3):                         # the others keep to their side of the road, so there are no crashes
+            x = m[l["ol2"] + i] // 2 - 64 - me
+            if abs(x) < 15:
+                m[l["ol2"] + i] = m[l["otg"] + i] = 2 * (64 + me + (15 if x >= 0 else -15)) & 0xFC
+        return (0x10 if v * bend > 460 else 0 if v * bend > 420 else 1) | self.wheel()
+
+    def wheel(self):
+        """Left, right or neither: turned for the whole of a bend, with the car eased over to the inside of it.
+        The game steers by so much at a time that holding a line means tapping, and the car would twitch."""
+        c = self.z("pcv")
+        c -= 256 if c > 127 else 0
+        to = (c > 0) * 7 - (c < 0) * 7
+        self.at += max(-.4, min(.4, (to - self.at) * .06))
+        self.poke("pxh", round(self.at))
+        self.poke("pxl", 0)
+        return 4 if c > 0 else 2 if c < 0 else 0
+
+    def natural(self):
+        """The same, but with no help: where the car goes is up to the game."""
+        c, me = self.z("pcv"), self.z("pxh")
+        me -= 256 if me > 127 else 0
+        return (4 if c < 128 else 2) if c and abs(me) < 60 else 0
+
+    def sound(self):
+        return tuple(self.m[0x900a:0x900e])
+
+    def go(self, joy=None):
+        if joy is None:
+            joy = self.drive()
         self.quiet()
         self.frame(joy)
-        self.regs.append(tuple(self.m[0x900a:0x900e]))
         return self
 
     def rows(self):
@@ -122,17 +171,17 @@ def clear_road(g):                                  # all but the player's car, 
 
 # ---------- the scenes: words, then a function of (seconds, when each sentence starts, length) ----------
 def s_intro():
-    g = Game(0, 0, 60)
+    g = Game(0, 0, 190)
 
     def draw(t, cue, dur):
         im = screen(g.go().picture(), 1600, 720)
+        REGS[round(t * FPS)] = g.sound()
         o = Image.new("RGB", (W, H), (0, 0, 0))
         o.paste(im, (160, 150))
         d = ImageDraw.Draw(o)
         text(d, 160, 70, "VicDrive", 64, YEL)
-        text(d, 1760, 84, "3.5K, 25 frames a second", 44, DIM, "ra")
+        text(d, 1760, 84, "3,356 bytes, 25 frames a second", 44, DIM, "ra")
         return o
-    draw.game = g
     return draw
 
 
@@ -150,6 +199,7 @@ def s_chars():
             for r in range(11):
                 d.line((160, 390 + r * 48, 160 + 1600 * k, 390 + r * 48), fill=mix(BG, INK, .8), width=2)
             count = min(200, int(200 * k))
+            note(t, "chars", count // 20, 5 + count // 20)
             for i in range(count):
                 c, r = divmod(i, 10)
                 text(d, 160 + c * 80 + 40, 390 + r * 48 + 24, str(i + 5), 24, INK, "mm", "consolab")
@@ -172,6 +222,7 @@ def s_rows():
         im, d = page("From the bottom up")
         k = (t - cue[0] - .8) / (dur - 2.6)
         i = min(len(rows) - 1, int(k * len(rows))) if k >= 0 else -1
+        note(t, "rows", i, 2 + i // 3)
         pic = first if i < 0 else rows[min(i + 1, len(rows) - 1)][3]
         im.paste(screen(pic, 1200, 720), (80, 150))
         if i >= 0:
@@ -200,6 +251,7 @@ def s_bends():
     def draw(t, cue, dur):
         v = round(level(t, [(0, 0), (cue[1], 0), (cue[1] + 2.5, 5), (cue[2] + .5, 5), (cue[2] + 4, -5), (dur - 1.5, -5), (dur, 0)]))
         g.bend(v, 0)
+        note(t, "bend", v, 7 + v)
         _, steps = g.rows()
         im, d = page("Bends: add twice")
         im.paste(screen(g.picture(), 1120, 504), (80, 150))
@@ -223,8 +275,9 @@ def s_hills():
     g = Game(0, 0, 130, True)
 
     def draw(t, cue, dur):
-        v = round(level(t, [(0, 0), (1, 0), (cue[1], 6), (cue[1] + 1, 6), (cue[2], -7), (dur - 1.5, -7), (dur, 0)]))
+        v = round(level(t, [(0, 0), (1, 0), (3.5, 6), (cue[1] - .8, 6), (cue[1] + 2, -7), (dur - 1.5, -7), (dur, 0)]))
         g.bend(0, v)
+        note(t, "hill", v, 8 + v)
         _, steps = g.rows()
         im, d = page("Hills: the same, up and down")
         im.paste(screen(g.picture(), 1120, 504), (80, 150))
@@ -249,7 +302,7 @@ def s_hills():
 def s_buffer():
     g = Game(0, 4, 0)
     best = None
-    for f in range(330):                            # somewhere with a car close ahead
+    for f in range(700):                            # somewhere with a car close ahead
         g.go()
         if f > 100 and any(20 <= g.m[g.lab["on"] + i] <= 27 and g.m[g.lab["ozh"] + i] < 60 for i in (1, 2)):
             break
@@ -263,8 +316,9 @@ def s_buffer():
         k = (t - .5) / (dur - 1.5)
         i = min(len(rows) - 1, max(0, int(k * len(rows))))
         cy, n, buf, pic = rows[i]
+        note(t, "row", i, 2 + i // 4)
         x0, cw = 64, 28
-        text(d, x0, 158, "64 bytes of zero page: one row of the road, wider than the screen", 34, DIM)
+        text(d, x0, 158, "64 bytes of zero page: one row of the road, with room off each side", 34, DIM)
         for c, b in enumerate(buf):
             for p in range(4):
                 x = x0 + (c * 4 + p) * cw // 4
@@ -317,6 +371,8 @@ def s_colours():
                     merged[-1][2] += h
                 else:
                     merged.append([a, col, h])
+            now = sum(a <= line for a, _, _ in merged)
+            note(t, "band", now, 12 - now, now == 1)
             for a, col, h in merged:
                 on = a <= line < a + h
                 d.rectangle((1280, y, 1840, y + 50), fill=PANEL if not on else (70, 78, 110))
@@ -338,6 +394,7 @@ def s_colours():
                 text(d, 1310, yb + 58, f"{codes[14, c]}", 64, INK)
                 if k:
                     text(d, 1480, yb + 58, f"= ${codes[14, c]:02X}", 64, mix(PANEL, YEL, k))
+            note(t, "vector", (t > cue[3]) + (t > cue[3] + .3) + (t > cue[3] + .6), 7 + 2 * int((t - cue[3]) / .3))
             if t > cue[3]:
                 text(d, 1290, 620, "The routine goes at", 38, DIM)
                 text(d, 1290, 664, f"${codes[14, 1]:02X}{codes[14, 0]:02X}", 110, YEL)
@@ -346,12 +403,37 @@ def s_colours():
 
 
 def s_memory():
+    with open(SCRIPT, encoding="utf8") as f:        # the labelled map's words are a table in the script
+        table = [(int(a, 16), b.strip()) for a, b in re.findall(r"^\| `\$(\w+)` \|(.+)\|\s*$", f.read(), re.M)]
+    ends = [a for a, _ in table[1:-1]] + [0x2000, 0x9800]
+    kinds = {0x200: PUR, 0x1028: PUR, 0x1668: PUR, 0x400: DIM, 0x9400: YEL, 0: BLU, 0x16B8: BLU}
+
+    def labelled():
+        im, d = page("The memory, while you race")
+        h = 860 // len(table)
+        for i, ((a, name), b) in enumerate(zip(table, ends)):
+            y, n = 150 + i * h, b - a
+            text(d, 90, y + h // 2 - 4, f"${a:04X}", 44, INK, "lm", "consola")
+            d.rectangle((270, y, 1600, y + h - 9), fill=mix(BG, kinds.get(a, GRN), .25 if a == 0x400 else .65))
+            text(d, 296, y + h // 2 - 4, name, 42, DIM if a == 0x400 else INK, "lm")
+            text(d, 1840, y + h // 2 - 4, f"{n:,} bytes", 38, DIM, "rm")
+        return im
+    whole = labelled()
+
     raw = os.path.getsize(os.path.join(R, "vicdrive.prg"))
     MAP = [(0x0000, 0x0100, "variables, and one row of road", BLU), (0x0100, 0x0200, "copying code, tables, stack", GRN),
            (0x0200, 0x0340, "the screen", PUR), (0x0340, 0x0400, "colour lists, tables", GRN),
-           (0x1000, 0x1028, "", GRN), (0x1028, 0x1668, "the road's picture", PUR), (0x1668, 0x1708, "skyline", PUR), (0x1708, 0x2000, "program, cars, signs", BLU)]
+           (0x1000, 0x1028, "", GRN), (0x1028, 0x1668, "the road's picture", PUR), (0x1668, 0x16B8, "", PUR), (0x16B8, 0x2000, "program, cars, signs", BLU)]
 
     def draw(t, cue, dur):
+        note(t, "map", t >= dur - HOLD, 5)
+        if t >= dur - HOLD:
+            return whole.copy()
+        shown = sum(t >= .8 + (a / 0x2000) * 1.8 for a, *_ in MAP)
+        note(t, "block", shown, 3 + shown)
+        note(t, "start", cue[1] <= t < cue[2] - .6, 1)
+        note(t, "colour", t > cue[2], 9)
+        note(t, "left", sum(t > cue[3] + i * .25 for i in range(3)), 12)        # three bytes, three blips
         im, d = page("Finding the space")
         k = ease(t / 1.2)
         text(d, 80, 150, "File", 36, DIM)
@@ -368,7 +450,7 @@ def s_memory():
                 if lo >= hi or t < .8 + (a / 0x2000) * 1.8:
                     continue
                 if 0x1028 <= a < 0x1668 and cue[1] <= t < cue[2] - .6:
-                    name, col = "title screen and start-up", RED
+                    name, col = "start-up code", RED
                 x0, x1 = 300 + (lo - base) * 1500 // 1024, 300 + (hi - base) * 1500 // 1024
                 d.rectangle((x0, y, x1 - 3, y + 72), fill=mix(BG, col, .75))
                 if name and (lo == a or base in (0x1800, 0x1C00)) and x1 - x0 > 130:
@@ -380,210 +462,338 @@ def s_memory():
             k = ease((t - cue[2]) / .8)
             text(d, 80, 768, "$9400", 36, mix(BG, DIM, k), face="consola")
             wid = 1500 * k
-            for a, b, name, col in ((0, 384, "the track: 4 bits a byte", YEL), (384, 512, "tune order", RED), (512, 832, "screen's colours", PUR), (832, 1024, "tune's patterns", RED)):
+            for a, b, name, col in ((0, 256, "the track", YEL), (256, 384, "tune: order", RED), (384, 512, "messages", GRN), (512, 832, "the screen's colours", PUR), (832, 1024, "tune: patterns", RED)):
                 x0, x1 = 300 + a * 1500 // 1024, 300 + b * 1500 // 1024
                 if x1 <= 300 + wid + 1:
                     d.rectangle((x0, 750, x1 - 3, 822), fill=mix(BG, col, .6))
                     text(d, x0 + 10, 786, name, 28, INK, "lm")
-            text(d, 300, 836, "Colour memory", 28, mix(BG, DIM, k))
+            text(d, 300, 836, "Colour memory: 4 bits a byte", 28, mix(BG, DIM, k))
+        if t > cue[3]:
+            text(d, 1800, 836, "3 bytes left", 44, mix(BG, YEL, ease((t - cue[3]) / .5)), "ra")
         return im
     return draw
 
 
-def s_time():
-    parts = [("Road: bends, hills, kerbs", 17973, YEL), ("Rows to the screen", 7368 + 3853, BLU), ("Traffic and signs", 1147 + 472, RED),
-             ("Driving, scores, sound", 32076 - 17973 - 7368 - 3853 - 1147 - 472, GRN), ("Colour changes", 2200, PUR)]
-    g = Game(2, 34, 90)
+def s_traffic():
+    g = Game(0, 0, 230)
+    l, film = g.lab, []
+    m = g.m
+    while len(film) < 900 and g.z("stage") == 0:    # drive on, and use the busiest stretch
+        g.go()
+        film.append(([(m[l["ozh"] + i] + m[l["ozl"] + i] / 256, m[l["on"] + i]) for i in range(1, 5)], g.z("crasht") > 0, g.picture(), g.sound()))
+    doc = json.load(open(os.path.join(R, "game.json")))
+    near = [f[1] * -9999 + sum(12 <= n <= 31 for _, n in f[0]) for f in film]
+    start = [None]
+
+    def drawing(d, x, y, rows, k):
+        for j, row in enumerate(rows):
+            for i, c in enumerate(row):
+                d.rectangle((x + i * k, y + j * k, x + i * k + k - 1, y + j * k + k - 1), fill=tuple(map(int, PAL[(0, 0, 2, 1)[int(c)]])))
 
     def draw(t, cue, dur):
-        im, d = page("25 frames a second")
-        im.paste(screen(g.go().picture(), 800, 360), (1040, 140))
-        text(d, 80, 170, "Two TV frames", 40, DIM)
-        text(d, 80, 215, "44,304 cycles", 100, INK)
-        x, sc = 80, 1760 / 44304
-        d.rectangle((80, 560, 1840, 680), fill=PANEL)
-        for i, (name, c, col) in enumerate(parts):
-            k = ease((t - cue[1] - i * .5) / .5)
-            if k:
-                d.rectangle((x, 560, x + c * sc * k, 680), fill=col)
-                r, q = divmod(i, 3)
-                xx, yy = 80 + q * 600, 730 + r * 60
-                d.rectangle((xx, yy + 4, xx + 34, yy + 38), fill=col)
-                text(d, xx + 50, yy, f"{name}  {c:,}", 34)
-            x += c * sc
-        if t > cue[2]:
-            text(d, (x + 1840) / 2, 620, f"{44304 - sum(p[1] for p in parts):,} spare", 40, INK, "mm")
+        n = int(dur * FPS)
+        if start[0] is None:
+            start[0] = max(range(len(film) - n), key=lambda i: sum(near[i:i + n]))
+        objs, _, pic, REGS[round(t * FPS)] = film[start[0] + min(n - 1, int(t * FPS))]
+        im, d = page("Traffic and signs")
+        im.paste(screen(pic, 1120, 504), (80, 150))
+        text(d, 80, 690, "How far ahead they are", 34, DIM)
+        d.rectangle((80, 770, 1840, 776), fill=DIM)
+        text(d, 80, 800, "you", 34, tuple(map(int, PAL[4])))
+        d.rectangle((80, 752, 124, 794), fill=tuple(map(int, PAL[4])))
+        for i, (z, _) in enumerate(objs):
+            x = 130 + min(1, z / 50) * 1660
+            if i < 3:
+                d.rectangle((x, 756, x + 40, 790), fill=RED)
+            else:
+                d.rectangle((x + 8, 770, x + 12, 790), fill=INK)
+                d.rectangle((x - 6, 738, x + 26, 770), fill=INK)
+        d.rectangle((1240, 150, 1840, 654), fill=mix(BG, tuple(map(int, PAL[5])), .8))
+        k, used = 9, ({build_data.CAR_MAP[n >> 2] for _, n in objs[:3] if n < 33}, {build_data.SIGN_MAP[objs[3][1] >> 2]})
+        for y, name, pics in ((180, "car", doc["car"]), (420, "sign", doc["sign"])):
+            text(d, 1264, y, "Cars" if name == "car" else "Signs", 34, INK)
+            x = 1264
+            for i, rows in enumerate(pics):
+                w, h = len(rows[0]) * k, len(rows) * k
+                drawing(d, x, y + 170 - h, rows, k)
+                if i in used[name == "sign"]:
+                    d.rectangle((x - 6, y + 164 - h, x + w + 5, y + 175), outline=YEL, width=4)
+                x += w + 18
+        return im
+    return draw
+
+
+def s_race():
+    def film(brake):
+        g, out, slid = Game(2, 34, 0), [], False
+        for f in range(480):
+            for i in (1, 2, 3):
+                g.poke("ozh", 60, i)
+            v = g.z("spdh")
+            joy = 1 | (g.wheel() if brake or f < 258 or slid == "over" else g.natural())
+            if brake and f > 232 and v > 66:
+                joy = joy & 6 | 0x10
+            g.frame(joy)
+            x = g.z("pxh")
+            x -= 256 if x > 127 else 0
+            slid = slid or abs(x) > 30
+            if slid is True and abs(x) < 10:        # back on the road: straighten up
+                slid, g.at = "over", x
+            out.append((g.picture() if f > 130 else None, g.z("spdh"), g.z("skid"), abs(x) > 30, joy, g.sound()))
+        return out
+    bad, good = film(False), film(True)
+    slip = next(f for f in range(255, 480) if bad[f][2])
+    slow = [f for f in range(slip, 480) for _ in range(3 if bad[f][5][3] == SKID else 2)]
+
+    def draw(t, cue, dur):
+        im, d = page("Making it a race")
+        if t < cue[2]:
+            f = round((t - cue[1] - .8) * FPS)
+            f = max(131, slip + f) if f < 0 else slow[min(f, len(slow) - 1)]
+            pic, v, skid, off, joy, snd = bad[f]
+        else:
+            f = min(479, 215 + int((t - cue[2]) * FPS))
+            pic, v, skid, off, joy, snd = good[f]
+        REGS[round(t * FPS)] = snd
+        im.paste(screen(pic, 1200, 720), (80, 150))
+        text(d, 1360, 170, "Flat out" if t < cue[2] else "Braking first", 60, INK)
+        text(d, 1360, 290, "km/h", 40, DIM)
+        if cue[1] + .8 < t < cue[2]:
+            text(d, 1360, 700, "(slow motion)", 34, DIM)
+        text(d, 1360, 330, str(v), 150, YEL)
+        d.rectangle((1360, 510, 1840, 530), fill=PANEL)
+        d.rectangle((1360, 510, 1360 + v * 480 // 200, 530), fill=YEL)
+        word, col = ("On the verge", RED) if off else ("Tyres slipping", RED) if skid else ("Brake", BLU) if joy & 0x10 else ("Grip", GRN)
+        text(d, 1360, 600, word, 64, col)
         return im
     return draw
 
 
 def s_editor():
-    ims = [Image.open(os.path.join(R, "video", f"editor{i}.jpg")).convert("RGB") for i in (1, 2, 3)]
+    ims = [Image.open(os.path.join(R, "video", f"editor{i}.png")).convert("RGB") for i in (1, 2, 3)]
     ims = [i.resize((round(i.width * 740 / i.height), 740), 1) for i in ims]
 
     def draw(t, cue, dur):
         im, d = page("Make your own")
         i = min(2, int(t / dur * 3))
+        note(t, "tab", i, 6 + i)
         im.paste(ims[i], ((W - ims[i].width) // 2, 140))
         return im
     return draw
 
 
 def s_end():
-    g = Game(3, 49, 90)
+    g = Game(3, 49, 200)
 
     def draw(t, cue, dur):
         o = Image.new("RGB", (W, H), (0, 0, 0))
         o.paste(screen(g.go().picture(), 1600, 720), (160, 150))
+        REGS[round(t * FPS)] = g.sound()
         d = ImageDraw.Draw(o)
         text(d, 160, 70, "VicDrive", 64, YEL)
-        text(d, 1760, 84, "unexpanded VIC-20, PAL", 44, DIM, "ra")
+        text(d, 1760, 84, "github.com/Kweepa/VicDrive", 44, INK, "ra")
         k = ease((t - dur + 1) / 1)
         return Image.blend(o, Image.new("RGB", (W, H)), k) if k else o
-    draw.game = g
     return draw
 
 
-SCENES = [
-    (s_intro, 3.0, 1.0, ["This is VicDrive, a racing game for the VIC 20 with no memory expansion.", "It has bends, hills, traffic and a tune, and it redraws the road twenty five times a second.",
-                       "Here's how all that fits in three and a half K."]),
-    (s_chars, .5, 1.0, ["The VIC has no sprites and no bitmap mode, only characters.", "So each of these two hundred characters is given its own place on the screen, and the game draws by changing their shapes.",
-                      "That makes a picture eighty fat pixels across, and eighty lines high."]),
-    (s_rows, .5, 1.5, ["The road is drawn from the bottom of the screen up.", "Each step is a little further away, and there the road is narrower.", "It's forty pixels either side at the bottom, and five at the horizon.",
-                     "The copying goes round the player's own car, which only changes when it leans into a turn."]),
-    (s_bends, .5, 1.0, ["Each piece of the track has a number for how hard it bends.", "At every step, that number is added to a sideways amount, and the sideways amount moves the middle of the road.",
-                      "Adding twice makes a parabola, and that looks just like a bend."]),
-    (s_hills, .5, 2.0, ["Hills are the same trick, but up and down.", "The number changes how far up the screen each step goes, so the road can climb, or drop away.",
-                      "Over a crest, many steps land on a row that's already drawn. There's nothing more to see there, so the game skips them."]),
-    (s_buffer, .5, 1.0, ["Every row is made off screen first, with its kerbs, white line, signs and cars.", "Then it's copied across in one go, by twenty loads and forty stores.",
-                       "The screen only ever gets finished rows, so nothing flickers, and there's no need for a second picture in memory."]),
-    (s_colours, .5, 1.5, ["The sky, the mountains and the stripes in the grass are all the one background colour.", "A timer interrupts the processor as the TV beam comes down, and changes it. The times add up to exactly one frame, so it never drifts.",
-                        "But the interrupt's address is kept in memory that the screen is using, in the bottom left corner.", "The two characters there are always fourteen and twenty four. So the routine was simply put where they point."]),
-    (s_memory, .5, 1.5, ["The file is packed, and unpacks to fill all of the memory there is.", "The title screen sits where the road will be drawn, so once you start racing, it's gone.",
-                       "The track and the tune are hidden in spare colour memory, which only holds four bits in each byte."]),
-    (s_time, .5, 1.5, ["At twenty five frames a second, there are about forty four thousand cycles for each one.", "An ordinary frame takes about thirty four thousand, and more than half of that is working out the road.",
-                     "What's left over is for the busy moments, with traffic all around you."]),
-    (s_editor, .5, 1.0, ["The track, the graphics, the sounds and the music can all be changed in the editor.", "It draws the road with the game's own sums, so you can drive along the track while you build it."]),
-    (s_end, 1.0, 4.0, ["That's VicDrive. Mind the traffic."]),
-]
+DRAW = {"What it is": s_intro, "A picture made of letters": s_chars, "From the bottom up": s_rows, "Bends": s_bends, "Hills": s_hills,
+        "Traffic and signs": s_traffic, "No flicker": s_buffer, "Colours": s_colours, "Finding the space": s_memory,
+        "Making it a race": s_race, "Make your own": s_editor, "The end": s_end}
+SCRIPT = os.path.join(R, "video", "SCRIPT.md")
+LEAD, GAP, LAST, HOLD = .6, .35, 7.0, 5.0          # seconds: before a scene's words, between them, after the very last, and for the labelled map
 
 
-def speak():
-    """Each sentence as a WAV, by a voice that comes with Windows."""
-    jobs = [(os.path.join(OUT, f"w{i}_{j}.wav"), s) for i, sc in enumerate(SCENES) for j, s in enumerate(sc[3])]
-    with open(os.path.join(OUT, "words.json"), "w", encoding="utf8") as f:
-        json.dump([{"f": f_, "s": s} for f_, s in jobs], f)
-    ps = r"""
-$c = New-Object -ComObject SAPI.SpObjectTokenCategory
-$c.SetId('HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices', $false)
-$v = New-Object -ComObject SAPI.SpVoice
-foreach ($t in $c.EnumerateTokens()) { if ($t.GetDescription() -like '*Mark*') { $v.Voice = $t } }
-$jobs = Get-Content -Raw -Encoding UTF8 '%s' | ConvertFrom-Json
-foreach ($j in $jobs) {
-  $o = New-Object -ComObject SAPI.SpFileStream
-  $o.Format.Type = 34
-  $o.Open($j.f, 3)
-  $v.AudioOutputStream = $o
-  [void]$v.Speak($j.s)
-  $o.Close()
-}""" % os.path.join(OUT, "words.json")
-    subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True)
+def script():
+    """[(its drawing function, its subtitles, when each starts, how long each stays, frames)], as long as the music."""
+    out = []
+    with open(SCRIPT, encoding="utf8") as f:
+        parts = re.split(r"^## \d+\. ", f.read(), flags=re.M)[1:]
+    for p in parts:
+        name = re.match(r"[^(\n]+", p)[0].strip()
+        if name not in DRAW:
+            sys.exit(f"SCRIPT.md: nothing here draws a scene called {name}")
+        out.append((DRAW[name], re.findall(r"^\*\*(.+)\*\*\s*$", p, re.M)))
+    from music import BAR, SONG
+    global KEY
+    KEY = sum(len(s[1]) for s in SONG[:[s[3] > 0 for s in SONG].index(True)]) * BAR
+    words = sum(len(s.replace("-", " ").split()) for _, ls in out for s in ls)
+    lines = sum(len(ls) for _, ls in out)
+    spare = sum(len(s[1]) for s in SONG) * BAR + 3.5 - LAST - HOLD - LEAD * len(out) - (GAP + 1) * lines
+    each = spare / words                            # a second for each subtitle, and this for each word
+    done = []
+    for i, (draw, ls) in enumerate(out):
+        t, cue, stay = LEAD, [], []
+        for s in ls:
+            cue.append(t)
+            stay.append(1 + each * len(s.replace("-", " ").split()))
+            t += stay[-1] + GAP
+        done.append((draw, ls, cue, stay, round((t + (LAST if i == len(out) - 1 else HOLD if draw is s_memory else 0)) * FPS)))
+    return done, each
 
 
-def words(i):
-    """Scene i's sentences as samples, when each starts, and how many frames the scene has."""
-    _, lead, tail, lines = SCENES[i]
-    t, cue, snd = lead, [], []
-    for j in range(len(lines)):
-        with wave.open(os.path.join(OUT, f"w{i}_{j}.wav")) as w:
-            assert w.getframerate() == RATE and w.getnchannels() == 1
-            a = np.frombuffer(w.readframes(w.getnframes()), "<i2") / 32768
-        loud = np.nonzero(abs(a) > .01)[0]          # without the silence round it
-        a = a[max(0, loud[0] - 400):loud[-1] + 2000]
-        cue.append(t)
-        snd.append(a)
-        t += len(a) / RATE + .4
-    return snd, cue, int((t + tail) * FPS)
+def times(scenes):
+    """Puts the times in the headings of SCRIPT.md."""
+    at, it = 0, iter(scenes)
+    mmss = lambda x: f"{int(x) // 60}:{int(x) % 60:02}"
+
+    def head(m):
+        nonlocal at
+        n = next(it)[4] / FPS
+        at += n
+        return f"{m[1]} ({mmss(at - n)}, {n:.0f} s)"
+    with open(SCRIPT, encoding="utf8", newline="") as f:
+        s = f.read()
+    s = re.sub(r"^(## \d+\. [^(\r\n]*?) *(?:\(.*\))?(?=\r?$)", head, s, flags=re.M)
+    s = re.sub(r"^Running time: .*?(?=\r?$)", f"Running time: {mmss(at)}, the same as the music (`music.py`).", s, flags=re.M)
+    with open(SCRIPT, "w", encoding="utf8", newline="") as f:
+        f.write(s)
 
 
 def caption(d, s):
-    out, f = [""], font(40, "segoeui")
-    for w in s.split():
-        if f.getlength(out[-1] + " " + w) > 1560:
-            out.append("")
-        out[-1] = (out[-1] + " " + w).strip()
+    size, out = 46, []
+    while not out or len(out) > 2:
+        f, out = font(size, "segoeui"), [""]
+        for w in s.split():
+            if f.getlength(out[-1] + " " + w) > 1700:
+                out.append("")
+            out[-1] = (out[-1] + " " + w).strip()
+        size -= 2
+    if len(out) == 2:                               # two lines of about the same length
+        ws = s.split()
+        k = min(range(1, len(ws)), key=lambda k: max(f.getlength(" ".join(ws[:k])), f.getlength(" ".join(ws[k:]))))
+        out = [" ".join(ws[:k]), " ".join(ws[k:])]
     for k, l in enumerate(out):
-        text(d, W // 2, 975 + (k - (len(out) - 1) / 2) * 50, l, 40, INK, "mm", "segoeui")
+        text(d, W // 2, 968 + (k - (len(out) - 1) / 2) * 60, l, size + 2, INK, "mm", "segoeui")
 
 
-def frame(draw, i, f, cue, n, snd):
+def frame(draw, sc, f):
+    _, lines, cue, stay, n = sc
     t = f / FPS
     im = draw(t, cue, n / FPS)
-    j = max([k for k, c in enumerate(cue) if t >= c - .05], default=-1)
-    if j >= 0 and t < cue[j] + len(snd[j]) / RATE + .5:
-        caption(ImageDraw.Draw(im), SCENES[i][3][j])
+    for s, a, b in zip(lines, cue, stay):
+        if a <= t < a + b:
+            caption(ImageDraw.Draw(im), s)
     return im
 
 
 def scene(i):
-    snd, cue, n = words(i)
-    draw = SCENES[i][0]()
-    first = len(draw.game.regs) if hasattr(draw, "game") else 0
+    sc = script()[0][i]
+    for x in (REGS, NOTES, WAS):
+        x.clear()
+    draw = sc[0]()
     p = subprocess.Popen([FFMPEG, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
                           "-c:v", "libx264", "-threads", "2", "-preset", "fast", "-crf", "17", "-pix_fmt", "yuv420p", os.path.join(OUT, f"s{i}.mp4")], stdin=subprocess.PIPE)
-    for f in range(n):
-        p.stdin.write(frame(draw, i, f, cue, n, snd).tobytes())
+    for f in range(sc[4]):
+        p.stdin.write(frame(draw, sc, f).tobytes())
     p.stdin.close()
     if p.wait():
         raise RuntimeError(f"scene {i}: ffmpeg failed")
-    return i, draw.game.regs[first:] if hasattr(draw, "game") else None
+    return dict(REGS), list(NOTES)
+
+
+def tune():
+    import music
+    path = os.path.join(OUT, "music.wav")
+    if not os.path.exists(path) or os.path.getmtime(path) < os.path.getmtime(music.__file__):
+        music.save(path, music.make()[0])
+    return path
+
+
+def squeal(on):
+    """Tyres, to go over the game's hiss: two rough notes that waver. on: whether they slide, by frame."""
+    n = RATE // FPS
+    gain = np.interp(np.arange(len(on) * n) / n - .5, np.arange(len(on)), np.array(on, float))
+    t = np.arange(len(gain)) / RATE
+    out = np.zeros(len(gain))
+    for f, w, d in ((930, 7.3, 26), (1165, 9.1, 34)):
+        ph = 2 * np.pi * f * t + d / w * np.sin(2 * np.pi * w * t) + .5 * np.sin(2 * np.pi * 61 * t)
+        out += sum(np.sin(k * ph) / k ** 1.4 for k in range(1, 7))
+    return out * gain * .16
+
+
+def soundtrack(path, scenes, sounds):
+    """The tune, with the game and the blips on top. It makes way for the tyres."""
+    with wave.open(tune()) as w:
+        a = np.frombuffer(w.readframes(w.getnframes()), "<i2").reshape(-1, 2) / 32768
+    n, total = RATE // FPS, sum(s[4] for s in scenes)
+    regs, loud, blips, at = [(0, 0, 0, 0)] * total, np.zeros(total), np.zeros(total * n + RATE), 0
+    for (draw, *_, length), (rs, ns) in zip(scenes, sounds):
+        for f, r in rs.items():
+            regs[at + f] = r
+        loud[at:at + length] = {s_race: .42, s_traffic: .24, s_intro: .2, s_end: .2}.get(draw, 0)
+        for t, p in ns:
+            up = 2 if at / FPS + t > KEY else 0     # (the tune goes up a tone near the end)
+            f = 440 * 2 ** ((51 + 12 * (p // 5) + (0, 3, 5, 7, 10)[p % 5] + up - 69) / 12)
+            i, x = int((at / FPS + t) * RATE), np.arange(int(.16 * RATE)) / RATE
+            blips[i:i + len(x)] += sum(np.sin(2 * np.pi * f * k * x) / k for k in (1, 3, 5)) * np.exp(-x * 26) * np.minimum(1, x * 500) * .085
+        at += length
+    slide = [r[3] == SKID for r in regs]
+
+    def smooth(v, s):                               # a running average of s seconds, by frame, then up to samples
+        k = int(s * FPS) | 1
+        v = np.convolve(np.pad(np.array(v, float), k // 2, "edge"), np.ones(k) / k, "valid")
+        return np.interp(np.arange(total * n) / n - .5, np.arange(total), v)
+    game = synth(regs)[:total * n] * smooth(loud, .3) + squeal(slide)
+    duck = 1 - .5 * smooth(np.array([l > .4 and r[3] > 0 for l, r in zip(loud, regs)], float), .3) - .15 * smooth((loud > 0).astype(float), .3)
+    game[-RATE:] *= np.linspace(1, 0, RATE)
+    size = min(len(a), total * n)
+    out = a[:size] * duck[:size, None] + (game[:size] + blips[:size])[:, None]
+    out *= .89 / max(.89, abs(out).max())
+    with wave.open(path, "wb") as w:
+        w.setnchannels(2), w.setsampwidth(2), w.setframerate(RATE)
+        w.writeframes((out * 32767).astype("<i2").tobytes())
+
+
+def editor():
+    """Pictures of the editor's pages: a copy that clicks its own buttons, in a Chrome with no window."""
+    chrome = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+    with open(os.path.join(R, "editor.html"), encoding="utf8") as f:
+        page_ = f.read()
+    with open(os.path.join(R, "game.json"), encoding="utf8") as f:
+        game = json.dumps(json.load(f)).replace("</", "<\\/")
+    srv = subprocess.Popen([sys.executable, "-m", "http.server", "8124", "--bind", "127.0.0.1"], cwd=R, stderr=subprocess.DEVNULL)
+    prof = os.path.join(OUT, "chrome")
+    try:
+        for i, (tab, wide) in enumerate((("track", 960), ("gfx", 960), ("sound", 960)), 1):
+            click = f"<script>setTimeout(() => {{ load(check({game})); document.querySelector('[data-tab={tab}]').click(); }}, 700)</script>"
+            with open(os.path.join(OUT, f"editor{i}.html"), "w", encoding="utf8") as f:
+                f.write(page_.replace("<head>", '<head><base href="/">', 1) + click)
+            subprocess.run([chrome, "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--user-data-dir={prof}", f"--window-size={wide},800", "--force-device-scale-factor=1.5", "--virtual-time-budget=3000",
+                            f"--screenshot={os.path.join(R, 'video', f'editor{i}.png')}", f"http://127.0.0.1:8124/gen/v/editor{i}.html"], check=True, capture_output=True, timeout=60)
+    finally:
+        srv.kill()
+        shutil.rmtree(prof, ignore_errors=True)
 
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     os.chdir(R)
+    if sys.argv[1:2] == ["editor"]:
+        sys.exit(editor())
+    scenes, each = script()
     if sys.argv[1:2] == ["still"]:
-        i, t = int(sys.argv[2]), float(sys.argv[3])
-        snd, cue, n = words(i)
-        t = min(t, n / FPS - .1)
-        frame(SCENES[i][0](), i, int(t * FPS), cue, n, snd).save(sys.argv[4] if len(sys.argv) > 4 else os.path.join(OUT, "still.png"))
+        i, draw = int(sys.argv[2]), None
+        for t in sys.argv[3:]:
+            draw = draw or scenes[i][0]()
+            frame(draw, scenes[i], min(int(float(t) * FPS), scenes[i][4] - 1)).save(os.path.join(OUT, f"{i}_{t}.png"))
         sys.exit()
-    speak()
-    if sys.argv[1:2] == ["speak"]:
-        print([round(words(i)[2] / FPS, 1) for i in range(len(SCENES))], sum(words(i)[2] for i in range(len(SCENES))) / FPS)
-        sys.exit()
-    with ProcessPoolExecutor(6) as ex:
-        tune = ex.submit(title_regs, 82)                 # once round is 32 bars x 16 steps x 3 frames of 50
-        regs = dict(ex.map(scene, range(len(SCENES))))
-        tune = synth(tune.result())
-    total = sum(words(i)[2] for i in range(len(SCENES))) * RATE // FPS
-    speech, under = np.zeros(total), np.zeros(total)
-    at = 0
-    for i in range(len(SCENES)):
-        snd, cue, n = words(i)
-        for a, c in zip(snd, cue):
-            k = at + int(c * RATE)
-            speech[k:k + len(a)] += a
-        length = n * RATE // FPS
-        if regs[i]:
-            g = synth(regs[i])[:length]
-            under[at:at + len(g)] += g * .5
-        else:
-            under[at:at + length] += np.resize(tune, total)[at:at + length] * .16
-        at += length
-    # the game and the tune make way for the voice
-    k = RATE // 5
-    env = np.convolve((abs(speech) > .01).astype(float), np.ones(k) / k, "same")
-    env = np.convolve(np.minimum(1, env * 3), np.ones(k) / k, "same")
-    a = speech * .9 + under * (1 - .65 * env)
-    fade = RATE
-    a[-fade:] *= np.linspace(1, 0, fade)
-    a *= .9 / abs(a).max()
-    with wave.open(os.path.join(OUT, "sound.wav"), "wb") as w:
-        w.setnchannels(1), w.setsampwidth(2), w.setframerate(RATE)
-        w.writeframes((a * 32767).astype("<i2").tobytes())
+    times(scenes)
+    if sys.argv[1:2] == ["scene"]:
+        with open(os.path.join(OUT, "sounds.json")) as f:
+            sounds = [(dict(rs), ns) for rs, ns in json.load(f)]
+        sounds[int(sys.argv[2])] = scene(int(sys.argv[2]))
+    else:
+        with ProcessPoolExecutor(6) as ex:
+            snd = ex.submit(tune)
+            sounds = list(ex.map(scene, range(len(scenes))))
+            snd.result()
+    with open(os.path.join(OUT, "sounds.json"), "w") as f:
+        json.dump([[sorted(rs.items()), ns] for rs, ns in sounds], f)
+    snd = os.path.join(OUT, "sound.wav")
+    soundtrack(snd, scenes, sounds)
     with open(os.path.join(OUT, "list.txt"), "w") as f:
-        f.writelines(f"file 's{i}.mp4'\n" for i in range(len(SCENES)))
-    subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-f", "concat", "-i", os.path.join(OUT, "list.txt"), "-i", os.path.join(OUT, "sound.wav"),
-                    "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", os.path.join(R, "video", "vicdrive.mp4")], check=True)
-    print(f"video/vicdrive.mp4: {total / RATE:.0f} s")
+        f.writelines(f"file 's{i}.mp4'\n" for i in range(len(scenes)))
+    subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-f", "concat", "-i", os.path.join(OUT, "list.txt"), "-i", snd,
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", os.path.join(R, "video", "vicdrive.mp4")], check=True)
+    print(f"video/vicdrive.mp4: {sum(s[4] for s in scenes) / FPS:.1f} s, {60 / each:.0f} words a minute and a second a subtitle")

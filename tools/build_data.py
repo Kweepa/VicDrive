@@ -174,4 +174,5 @@ def main():
     print(f"data: {len(spr)} bytes of sprites, {nseg} pieces of road, {len(pats)} patterns")
 
 
-main()
+if __name__ == "__main__":
+    main()
